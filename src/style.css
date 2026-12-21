@@ -607,6 +607,7 @@ body.dropping::after {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.top-btn,
 .power-btn {
   display: inline-grid;
   place-items: center;
@@ -619,9 +620,11 @@ body.dropping::after {
   color: #4caf50;
   cursor: pointer;
 }
+.top-btn[hidden],
 .power-btn[hidden] {
   display: none;
 }
+.top-btn svg,
 .power-btn svg {
   width: 16px;
   height: 16px;
@@ -630,12 +633,21 @@ body.dropping::after {
   stroke-width: 2.2;
   stroke-linecap: round;
 }
+.top-btn:hover,
+.top-btn:focus-visible,
 .power-btn:hover,
 .power-btn:focus-visible {
   border-color: currentColor;
 }
 .power-btn.off {
   color: #e5534b;
+}
+.top-btn {
+  color: var(--ink);
+}
+.top-btn.on {
+  color: #e0a526;
+  border-color: currentColor;
 }
 /* No power: a dark screen, and the way back on */
 .bezel.unpowered {
