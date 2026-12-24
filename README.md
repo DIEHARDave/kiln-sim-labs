@@ -424,6 +424,8 @@ carries it in its gears. At the bottom of the cutter's lever the blade
 cuts it 25 mm past the sensor, so the IFS's stock 60 mm pull clears it.
 The Peripherals card has the IFS's cable, its power and its four spools.
 Kiln OS's own firmware for the IFS (`ifs.py`'s MCU mode) isn't emulated.
+The 3D view draws the printer from photos of it (`src/view/ad5x.ts`); a
+spool shows where its channel holds one.
 
 Natively: run each board with `KILN_VCLOCK=<file> -icount
 shift=0,align=off,sleep=on` on a pty, and klippy on the main board's
