@@ -569,6 +569,22 @@ body.dropping::after {
   color: var(--ink-2);
   font-size: 12px;
 }
+/* Peripherals */
+.periph-tagbox {
+  display: flex;
+  gap: 8px;
+  justify-self: start;
+  flex-wrap: wrap;
+}
+.periph-tag {
+  background: var(--bg-2, #1b1f26);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 13px;
+}
 /* Console */
 .card-console {
   width: 100%;
@@ -869,4 +885,38 @@ body.dropping::after {
   border-color: #3f8f4c;
   background: #1f3a26;
   color: #a8e6b2;
+}
+.periph-weight {
+  width: 160px;
+  accent-color: #5fb36f;
+}
+.periph-grams {
+  min-width: 56px;
+  align-self: center;
+  font-variant-numeric: tabular-nums;
+}
+.periph-vds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  justify-self: start;
+}
+.periph-vds-ch {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.periph-vds-ch b {
+  min-width: 78px;
+}
+.periph-cam {
+  grid-column: 2;
+  width: 320px;
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #12151a;
 }

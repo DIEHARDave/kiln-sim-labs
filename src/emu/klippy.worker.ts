@@ -10,9 +10,19 @@ import { KilnBoard } from './kilnboard.js';
 import { setupKlippyHost } from './klippyhost.js';
 import { C5World } from './world.js';
 import { readDisk, writeDisk, type DiskFiles } from './disk';
+import { addPn532 } from './pn532.js';
+import { addVds } from './vds.js';
+
+type TagImage = { uid: number[]; memory: Uint8Array };
+// What the Peripherals card plugs into the printer's host: the config it
+// adds (kiln-sim-peripherals.cfg, next to the printer's config), a card
+// reader (a PN532, or with bridge: a LaneTag Bridge, a PN532 with a scale:
+// grams on it), plugged in or not, a tag on it; a USB camera; a VDS dryer
+export type VdsSetup = { path: string; plugged: boolean; roomRh: number; rate: number; faults: string[] };
+export type Peripherals = { cfg: string; reader?: { path: string; plugged: boolean; tag: TagImage | null; bridge?: boolean; weight?: number }; camera?: boolean; vds?: VdsSetup };
 
 export type ToWorker =
-  | { kind: 'start'; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; speed: number; origin: string; bridge?: boolean; hostname?: string; printerName?: string; disk?: DiskFiles }
+  | { kind: 'start'; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; speed: number; origin: string; bridge?: boolean; hostname?: string; printerName?: string; disk?: DiskFiles; peripherals?: Peripherals }
   | { kind: 'gcode'; line: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'speed'; speed: number }
@@ -20,7 +30,19 @@ export type ToWorker =
   // the printer host klippy's work is charged as (null: none)
   | { kind: 'host'; host: string | null }
   // the plug pulled: the disk as it is, and nothing more runs
-  | { kind: 'power-off' };
+  | { kind: 'power-off' }
+  // the card reader plugged in or out, a tag laid on it or taken off
+  | { kind: 'reader-plug'; on: boolean }
+  | { kind: 'reader-tag'; tag: TagImage | null }
+  | { kind: 'reader-weight'; grams: number }
+  // a USB camera plugged in or out (Kiln's "camera" runtime feature)
+  | { kind: 'camera'; on: boolean }
+  // the VDS dryer plugged in or out, a chamber's fault, the room's humidity,
+  // its clock against the printer's
+  | { kind: 'vds-plug'; on: boolean }
+  | { kind: 'vds-fault'; chamber: number; fault: string }
+  | { kind: 'vds-room'; rh: number }
+  | { kind: 'vds-rate'; rate: number };
 
 export type FromWorker =
   | { kind: 'stage'; text: string }
@@ -31,7 +53,15 @@ export type FromWorker =
   | { kind: 'world'; events: number[][]; tool: number; log: string[] }
   | { kind: 'disk'; files: DiskFiles }
   // klippy's load: its work here and as charged to the host (-1: none), per printer second
-  | { kind: 'load'; here: number; host: number };
+  | { kind: 'load'; here: number; host: number }
+  // klippy wrote to the tag on the card reader: what it holds now
+  | { kind: 'reader-write'; tag: TagImage }
+  // the VDS's chambers (twice a second while there is one)
+  | { kind: 'vds'; view: VdsView };
+
+export type VdsView = { version: string; boot: boolean; fan: number; rate: number; roomRh: number; log: string[];
+  chambers: { state: number; paused: boolean; temp: number; shown: number; rh: number; target: number;
+              humidityMode: boolean; total: number; fault: string; remaining: number }[] };
 
 const post = (m: FromWorker) => (self as unknown as Worker).postMessage(m);
 let host: {
@@ -46,6 +76,18 @@ let dead = false; // the plug pulled
 let chargeHost: string | null = null; // the printer host klippy is charged as
 let base = { wall: 0, emu: 0 };
 let board: KilnBoard | null = null; // the main board (its clock for the pace)
+let reader: ReturnType<typeof addPn532> | null = null; // the card reader (Peripherals)
+let readerLater: { plugged?: boolean; tag?: TagImage | null; grams?: number } = {}; // ... before it is there
+let vds: ReturnType<typeof addVds> | null = null; // the Flashforge VDS dryer (Peripherals)
+let cameraOn: boolean | null = null; // a USB camera (null: not a Peripherals printer)
+// Kiln's runtime features, as its probe-features writes them at start and
+// when a camera comes or goes (kiln-os board/flsunt1/probe-features)
+function writeFeatures() {
+  if (!pyFS || cameraOn === null) return;
+  pyFS.mkdirTree('/run/kiln');
+  pyFS.writeFile('/run/kiln/device-features.json',
+    JSON.stringify({ camera: cameraOn, 'motion.accelerometer': false }) + '\n');
+}
 // G-code files for klippy's virtual_sdcard (py/config: path /gcodes)
 let pyFS: Parameters<typeof readDisk>[0] | null = null;
 const pendingFiles: { name: string; text: string }[] = [];
@@ -72,7 +114,36 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   // back on after a power cut: the disk as the plug left it
   if (m.disk) writeDisk(py.FS, m.disk);
   for (const f of pendingFiles.splice(0)) writeFile(f.name, f.text);
+  // the Peripherals card's: its config beside the printer's, the reader
+  const cfgPath = m.config.slice(0, m.config.lastIndexOf('/') + 1) + 'kiln-sim-peripherals.cfg';
+  if (m.peripherals?.cfg) py.FS.writeFile(cfgPath, m.peripherals.cfg);
+  else if (py.FS.analyzePath(cfgPath).exists) py.FS.unlink(cfgPath);
+  if (m.peripherals && cameraOn === null) cameraOn = !!m.peripherals.camera;
+  writeFeatures();
+  const r = m.peripherals?.reader;
+  if (r) {
+    reader = addPn532(py.FS, r.path, 40, (t: TagImage) =>
+      post({ kind: 'reader-write', tag: { uid: t.uid, memory: t.memory.slice() } }),
+      // the scale's clock is the printer's
+      { bridge: !!r.bridge, now: () => board!.parkTime() / 1e6 });
+    reader.setWeight(readerLater.grams ?? r.weight ?? 0);
+    reader.setTag('tag' in readerLater ? readerLater.tag ?? null : r.tag);
+    reader.plug(readerLater.plugged ?? r.plugged);
+  }
   const b = board;
+  const vs = m.peripherals?.vds;
+  if (vs) {
+    // its clock is the printer's
+    vds = addVds(py.FS, vs.path, 42, { now: () => b.parkTime() / 1e9, roomRh: vs.roomRh });
+    vds.setRate(vs.rate);
+    vs.faults.forEach((f, i) => vds!.setFault(i, f));
+    vds.plug(vs.plugged);
+    setInterval(() => {
+      const view = vds!.view();
+      for (const l of view.log) log(`VDS: ${l}`);
+      post({ kind: 'vds', view });
+    }, 500);
+  }
   base = { wall: performance.now(), emu: b.parkTime() / 1e9 };
   const pace = async (to: number) => {
     if (dead) await new Promise(() => {}); // off: never again
@@ -107,6 +178,14 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
     onStatus: (status: Record<string, Record<string, unknown>>) => post({ kind: 'status', status }),
     onKlippyLoad: (here: number, h: number) => post({ kind: 'load', here, host: h }),
   });
+  // an add-on's HTTP to this printer's Moonraker (py/kiln_shims.py)
+  const kh = (globalThis as unknown as { kilnHost: Record<string, unknown> }).kilnHost;
+  kh.moonraker = moonraker?.href ?? null;
+  kh.httpFetch = async (url: string, method: string, headers: Record<string, string>,
+                       body: Uint8Array | null, ms: number) => {
+    const r = await fetch(url, { method, headers, body: body ?? undefined, signal: AbortSignal.timeout(ms) });
+    return { status: r.status, body: new Uint8Array(await r.arrayBuffer()) };
+  };
   for (const l of pending.splice(0)) host.gcode(l);
   host.setChargeHost(chargeHost);
   post({ kind: 'stage', text: '' });
@@ -207,6 +286,23 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   } else if (m.kind === 'host') {
     chargeHost = m.host;
     host?.setChargeHost(chargeHost);
+  } else if (m.kind === 'reader-plug') {
+    if (reader) reader.plug(m.on); else readerLater.plugged = m.on;
+  } else if (m.kind === 'reader-weight') {
+    if (reader) reader.setWeight(m.grams); else readerLater.grams = m.grams;
+  } else if (m.kind === 'reader-tag') {
+    if (reader) reader.setTag(m.tag); else readerLater.tag = m.tag;
+  } else if (m.kind === 'vds-plug') {
+    vds?.plug(m.on);
+  } else if (m.kind === 'vds-fault') {
+    vds?.setFault(m.chamber, m.fault);
+  } else if (m.kind === 'vds-room') {
+    vds?.setRoomHumidity(m.rh);
+  } else if (m.kind === 'vds-rate') {
+    vds?.setRate(m.rate);
+  } else if (m.kind === 'camera') {
+    cameraOn = m.on;
+    writeFeatures();
   } else if (m.kind === 'power-off') {
     dead = true;
     post({ kind: 'disk', files: pyFS ? readDisk(pyFS) : [] });

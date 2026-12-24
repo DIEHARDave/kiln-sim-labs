@@ -31,6 +31,7 @@ import { isChristmas } from './xmas/season';
 import { showSleigh } from './xmas/sleigh';
 import { Cards, ICONS, consoleCard } from './cards';
 import { testsCard } from './tests';
+import { loadPeripherals, peripheralsCard, peripheralsConfig, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
 import * as power from './power';
 import { getLimits, setHost, hostLoadCard } from './hostload';
 
@@ -831,6 +832,70 @@ requestAnimationFrame(frame);
 // for the console and tests
 Object.assign(window as unknown as Record<string, unknown>, { sim: { get printer() { return printer; }, moon, scene, panel, emu, delta, klippy } });
 
+// The Peripherals card: the hardware plugged into the printer's host. On
+// the emulated deltas, and on the emulated Creator 5 with Kiln OS's config
+const periph = (delta && deltaProfile?.board) || (!delta && emulated && !klipperEngine && kilnConfig)
+  ? loadPeripherals(profile.id) : null;
+let periphView: PeripheralsView | null = null;
+if (periph) {
+  periphView = peripheralsCard(cards.add('peripherals', 'Peripherals', ICONS.peripherals), periph, {
+    printer: profile.id,
+    kilnConfig,
+    canRestart: () => {
+      const state = String((klippy as KlippyTransport).statusOf('print_stats')?.state ?? '');
+      return !(state === 'printing' || state === 'paused')
+        || confirm('A print is running. This restarts the printer and ends it. Go on?');
+    },
+    plug: (on) => session?.plugReader(on),
+    setTag: (tag) => session?.setTag(tag),
+    setWeight: (grams) => session?.setWeight(grams),
+    setCamera: (on) => { session?.setCamera(on); cameraFeed(on); },
+    plugVds: (on) => session?.plugVds(on),
+    setVdsFault: (chamber, fault) => session?.setVdsFault(chamber, fault),
+    setVdsRoom: (rh) => session?.setVdsRoom(rh),
+    setVdsRate: (rate) => session?.setVdsRate(rate),
+    server: serverReady,
+  });
+  void serverReady.then((on) => { if (on && !powerOff && hasCamera(profile.id)) cameraFeed(periph.camera); });
+}
+
+// The USB camera's picture: the chamber from the 3D view, 640x480 JPEG
+// frames to server/'s camera (camera.py: ustreamer's /webcam/ in
+// Moonraker's network), at 5 a second while it is plugged in
+let cameraTimer = 0;
+let cameraGen = 0; // a frame in flight from an older feed starts no timer
+function cameraFeed(on: boolean): void {
+  void fetch('/kiln-camera/plug', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ on }) }).catch(() => undefined);
+  clearTimeout(cameraTimer);
+  const gen = ++cameraGen;
+  if (!on) return;
+  const W = 640, H = 480;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  // 5 frames a second while someone watches (camera.py's answer), else
+  // one every 5 s: the chamber's render is the page's dearest work after
+  // the boards
+  let watched = true;
+  const next = () => { if (gen === cameraGen) cameraTimer = window.setTimeout(shoot, watched ? 200 : 5000); };
+  const shoot = () => {
+    if (document.hidden) return next();
+    ctx.putImageData(new ImageData(scene.chamberFrame(W, H), W, H), 0, 0);
+    canvas.toBlob((jpeg) => {
+      if (!jpeg) return next();
+      fetch('/kiln-camera/frame', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg })
+        // 200: camera.py says; 204: an older camera.py (no word: watched);
+        // anything else, or no answer, means no camera server (it goes
+        // when Moonraker's container restarts): no one can be watching,
+        // so the slow rate until it answers again
+        .then(async (r) => { watched = r.status === 204 || (r.status === 200 && (await r.json()).watched !== false); })
+        .catch(() => { watched = false; }).finally(next);
+    }, 'image/jpeg', 0.75);
+  };
+  shoot();
+}
+
 // An emulated FLSun delta: its one board and klippy
 if (delta && klippy && deltaProfile?.board && !powerOff) {
   const board = deltaProfile.board;
@@ -844,6 +909,13 @@ if (delta && klippy && deltaProfile?.board && !powerOff) {
       disk,
       bridge, // a real Moonraker and HelixScreen on this klippy (server/)
       printerName: `${deltaProfile.name} (sim)`,
+      peripherals: periph ? {
+        cfg: peripheralsConfig(periph, profile.id, kilnConfig),
+        reader: readerSetup(periph),
+        camera: periph.camera,
+        vds: vdsSetup(periph, profile.id),
+      } : undefined,
+      onVds: (v) => periphView?.vds(v),
       onStage: (s) => { emuStage = s; if (s) klippy.console(s, 'response'); },
       onKlippyLoad: (here, host) => { klippyLoad = { here, host, at: performance.now() }; },
       onLog: (s) => console.log('[klippy]', s),
@@ -996,6 +1068,9 @@ if (emulated && !klipperEngine && emu && klippy && !powerOff) {
       disk,
       bridge,
       printerName: `${profile.name} (sim)`,
+      peripherals: periph ? { cfg: peripheralsConfig(periph, profile.id, kilnConfig), reader: readerSetup(periph),
+                              vds: vdsSetup(periph, profile.id) } : undefined,
+      onVds: (v) => periphView?.vds(v),
       onStage: (s) => { emuStage = s; if (s) klippy.console(s, 'response'); },
       onKlippyLoad: (here, host) => { klippyLoad = { here, host, at: performance.now() }; },
       onLog: log,

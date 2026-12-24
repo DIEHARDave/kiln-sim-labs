@@ -81,9 +81,34 @@ never.
   test square, and a power cut in the 3rd layer then RESUME_INTERRUPTED
   (it carries on across the reloads). `?test=print` or
   `?test=power-resume` starts one.
+  The **Peripherals** card plugs hardware into the printer's host (the
+  emulated deltas, and the emulated Creator 5 on Kiln OS's config):
+  - a card reader (`src/emu/pn532.js`): a PN532 on a USB-serial adapter
+    (`/dev/ttyUSB0`), or a LaneTag Bridge, a PN532 and an HX711 scale on
+    USB (`/dev/ttyACM0`), with a spool tag to lay on it (OpenSpool, or a
+    blank NTAG215) and the weight on the scale;
+  - a Flashforge VDS filament dryer (`src/emu/vds.js`): two chambers, their
+    faults and the room's humidity. In the Creator 5's socket
+    (`/dev/ttyS3`), elsewhere on a USB to RS-485 adapter (`/dev/ttyUSB0`,
+    or `/dev/ttyUSB1` after a PN532);
+  - a USB camera (the deltas, with `server/`): the chamber from the 3D
+    view, served as Kiln serves a camera (`server/camera.py`) and listed in
+    Moonraker's webcams, so HelixScreen and slicers show it;
+  - the deltas' level switch, plugged in or not (Kiln OS's config).
+
+  Adding a reader or a dryer restarts the printer; plugging it in and out,
+  tags, weights and faults are live. They are the hardware only: no Klipper
+  add-on that reads them is part of the simulator. Add-ons go on top, as on
+  a printer: `KILN_SIM_ADDONS=<folder>[:<folder>...] py/stage.sh` lays each
+  folder over the printer's files: its modules in `klippy/extras/`, a Python
+  package of its own in `home/pyodide/`, and its config as
+  `config/kiln-sim-<name>.cfg`.
+  Their threads, clock and serial ports are the simulator's
+  (`py/kiln_shims.py`).
   Pause holds the whole printer: the boards wait on klippy, so firmware,
   klippy and the printer's clock all stop.
-- **Printer host** (Simulator Settings: Off, T1 host, V400 host) charges
+- **Printer host** (the **Host load** card's header: T1 host or V400 host,
+  for the printer on the page, on or off) charges
   klippy's own work to the printer's clock at that host's speed. In
   lockstep the board waits while klippy works, as if the host were
   infinitely fast; with a host chosen, the wall time klippy works between
