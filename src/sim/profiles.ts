@@ -37,6 +37,11 @@ export interface PrinterProfile {
   // Open-loop speed cap of Kiln's motor control (docs/creator5/klipper.md); 0 = none
   speedCap: number;
   screen: { w: number; h: number };
+  // its HelixScreens on the server (server/docker-compose.yml), when not the
+  // ones for its panel size: /helixscreen/<version>/<helixPanel>/. They are
+  // set to this printer: HelixScreen keeps the printer it was set to, and
+  // the panel-size ones are another printer's
+  helixPanel?: string;
 }
 
 export interface DeltaGeometry {
@@ -148,6 +153,8 @@ export const PROFILES: PrinterProfile[] = [
     microsteps: 16,
     speedCap: 0,
     screen: { w: 800, h: 480 },
+    // the 800x480 ones are the Creator 5's
+    helixPanel: 'ad5x',
   },
 ];
 

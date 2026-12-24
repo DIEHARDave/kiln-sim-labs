@@ -250,6 +250,8 @@ type HelixVersion = (typeof HELIX_VERSIONS)[number][0];
 let screenView: 'sim' | 'helix' = 'sim';
 let helixVersion: HelixVersion = localStorage.getItem('kiln-sim.helixVersion') === 'dev' ? 'dev' : 'kiln';
 let panelSize = { w: 800, h: 480 };
+// which of the server's screens is this printer's (/helixscreen/<version>/...)
+const helixPanel = profile.helixPanel ?? `${profile.screen.w}x${profile.screen.h}`;
 let helixFrame: HTMLIFrameElement | null = null;
 const screenNote = document.querySelector('.screen-note') as HTMLElement;
 const SIM_NOTE = screenNote.textContent ?? '';
@@ -259,7 +261,7 @@ function showScreen(): void {
   screenHost.style.display = helix ? 'none' : '';
   const bezel = screenHost.parentElement as HTMLElement;
   if (helix) {
-    const src = `/helixscreen/${helixVersion}/${panelSize.w}x${panelSize.h}/`;
+    const src = `/helixscreen/${helixVersion}/${helixPanel}/`;
     if (!helixFrame) {
       helixFrame = document.createElement('iframe');
       helixFrame.className = 'helix-frame';
@@ -559,7 +561,7 @@ if (loadCard) {
   hostLoadCard(loadCard, {
     klippy: () => (klippyLoad && performance.now() - klippyLoad.at < 5000 ? klippyLoad : null),
     containers: () => limitsOn,
-    helixContainer: () => `kiln-sim-helix-${helixVersion}-${profile.screen.w}x${profile.screen.h}`,
+    helixContainer: () => `kiln-sim-helix-${helixVersion}-${helixPanel}`,
     hostName: () => HOST_NAMES[printerHost] ?? 'Off',
     charged: () => printerHost !== 'off',
     // the printer's host, on or off: the card's header (live: nothing restarts)

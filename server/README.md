@@ -9,7 +9,7 @@ tab: klippy (Pyodide) ── /dev/kiln-api ── worker ── websocket /kiln-
                                                           │ (the page's server)
 container kiln-sim-moonraker: bridge.py ── klippy_uds ── Moonraker :7125
 containers kiln-sim-helix-*: HelixScreen (home server build) ── Moonraker,
-                          one per version and panel size, on :7130-7135
+                          one per version and panel size, on :7130-7135 (AD5X :7137-7138)
                           ── /helixscreen/<ver>/<w>x<h>/ (the page's server) ── iframe in the bezel
 ```
 
@@ -35,6 +35,11 @@ size, and one set for each version the page offers:
 | --- | --- | --- | --- |
 | `kiln`: Kiln OS's own build (below) | :7130 | :7131 | :7132 |
 | `dev`: HelixScreen's dev builds | :7133 | :7134 | :7135 |
+
+The AD5X's panel is the Creator 5's size, but HelixScreen keeps the printer
+it is set to (`HELIX_PRINTER_TYPE`), so the AD5X has its own pair, set to
+the FlashForge Adventurer 5X: `kiln` on :7137, `dev` on :7138, at
+`/helixscreen/<ver>/ad5x/` (`helixPanel` in src/sim/profiles.ts).
 
 The `kiln` screens run HelixScreen as Kiln OS builds it: the version
 kiln-os pins (`HELIXSCREEN_VERSION`, now 1.2.0-beta.1) with the patches
@@ -96,7 +101,7 @@ printer.
 ## Which printer HelixScreen shows
 
 The tab's klippy gives the stock host name of its printer (`FLSunT1Pro`,
-`flsun-v400`), which is what HelixScreen's printer database knows it by.
+`flsun-v400`, Kiln OS's `ad5x`), which is what HelixScreen's printer database knows it by.
 HelixScreen detects the printer only when it has none saved, though, and
 every screen here is on the one Moonraker, so each would keep whichever
 printer ran first. The compose file sets each screen's printer on start
@@ -139,7 +144,7 @@ period 1 ms divided by the share): with Docker's default 100 ms period a
 request of a few milliseconds runs at full speed before the quota bites,
 and only the slow tail would show the host.
 
-Unlike the printer, this Moonraker has six HelixScreens and the page as
+Unlike the printer, this Moonraker has eight HelixScreens and the page as
 clients, so its load reads higher than the printer's at the same moment;
 `docker compose -f server/docker-compose.yml stop` the screens the page
 isn't showing for a closer match. klippy itself runs in the page, not
