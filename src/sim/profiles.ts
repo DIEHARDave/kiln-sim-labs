@@ -53,8 +53,8 @@ export interface EmulatedBoard {
   machine: string;
   image: string;
   config: string;
-  // Kiln OS's own config for this printer (the deltas' default; ?config=stock
-  // for the stock one; py/kiln_flsun_config.py)
+  // Kiln OS's own config for this printer (?config=kiln, when py/stage.sh
+  // staged it: py/kiln_flsun_config.py)
   kilnConfig?: string;
   // klippy's host name: the stock one, which HelixScreen knows the printer by
   hostname?: string;

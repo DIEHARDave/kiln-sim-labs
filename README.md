@@ -350,10 +350,10 @@ reads version 0x21. In the page, `/?engine=emulated&printer=flsunv400`
 runs it (the same view, scaled by its geometry); G28 homes to Z417 and a
 square at Z40 prints.
 
-The deltas run Kiln OS's config of that printer by default (its
-`PRINT_START`, macros and extras, from a Kiln OS tree with the FLSun
-printers: `py/kiln_flsun_config.py`, `KILN_FLSUN=<tree> py/stage.sh`);
-`&config=stock` runs the stock hardware config. The page gives klippy the
+The deltas run the bare hardware config. `&config=kiln` runs Kiln OS's
+config of that printer (its `PRINT_START`, macros and extras), staged from
+a Kiln OS tree with the FLSun printers (`py/kiln_flsun_config.py`,
+`KILN_FLSUN=<tree> py/stage.sh`; no Kiln OS release has them yet). The page gives klippy the
 printer's stock host name (`FLSunT1Pro`, `flsun-v400`).
 
 With `server/` running (`docker compose -f server/docker-compose.yml up -d

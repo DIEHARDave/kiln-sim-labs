@@ -49,12 +49,16 @@ fi
 jq -n --arg rn "${KILN_RELEASE_NAME:-v1.3.0}" \
       --arg rc "$(git -C "${KILN:-$HOME/workspace/kiln-c5-integration3}" rev-parse --short HEAD 2>/dev/null || true)" \
       --arg dn "${KILN_DEV_NAME:-flsunt1}" --arg dc "$(cat "$KDEV/COMMIT" 2>/dev/null || true)" \
+      --argjson fl "$([ -d "$KDEV/klipper/flsunt1" ] && echo true || echo false)" \
       '{release: {name: $rn, commit: $rc, printers: ["creator5pro"]},
-        dev: {name: $dn, commit: $dc, printers: ["creator5pro", "flsunt1", "flsunv400"]}}' \
+        dev: {name: $dn, commit: $dc, printers: (["creator5pro"] + (if $fl then ["flsunt1", "flsunv400"] else [] end))}}' \
       > "$SIM/public/klippy/builds.json"
 # Kiln OS's FLSun T1 and V400 configs (config/t1-kiln.cfg, v400-kiln.cfg,
-# config/kiln-flsun/), from a Kiln OS tree with the FLSun printers
-python3 "$HERE/kiln_flsun_config.py" "${KILN_FLSUN:-$HOME/workspace/kiln-flsunt1}" "$T/config"
+# config/kiln-flsun/), from a Kiln OS tree with the FLSun printers, if
+# there is one (the page's ?config=kiln on the deltas)
+if [ -d "$KDEV/klipper/flsunt1" ]; then
+    python3 "$HERE/kiln_flsun_config.py" "$KDEV" "$T/config"
+fi
 rm -f "$SIM/public/klippy/klippy.zip"
 (cd "$T" && zip -qr "$SIM/public/klippy/klippy.zip" .)
 # The firmware images the page boots (public/fw/), from Kiln OS's build:

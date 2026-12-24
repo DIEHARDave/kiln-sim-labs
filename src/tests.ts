@@ -12,6 +12,7 @@ const KEY = 'kiln-sim.test';
 export interface TestPage {
   printer: string;          // the page's printer (engine and printer)
   powerOff: boolean;        // this page came up unplugged
+  kilnConfig: boolean;      // the printer runs Kiln OS's config (PRINT_START ...)
   cut(): Promise<void>;     // pull the plug (the page reloads)
   plugIn(): void;           // the power back (the page reloads)
 }
@@ -34,6 +35,9 @@ interface Step {
 }
 
 interface Test { id: string; name: string; about: string; first: string; steps: Record<string, Step> }
+// what a test needs that the page's printer may not have (null: it can run)
+const KILN_ONLY = "Needs Kiln OS's config (Simulator Settings: Printer config)";
+const unable = (page: TestPage): string | null => (page.kilnConfig ? null : KILN_ONLY);
 
 const M = '/moonraker';
 async function mr<T = any>(path: string, init?: RequestInit): Promise<T> {
@@ -206,7 +210,7 @@ export function testsCard(card: Card, page: TestPage): void {
     }
     log.scrollTop = log.scrollHeight;
     const running = !!r && !r.result;
-    for (const b of list.querySelectorAll<HTMLButtonElement>('button[data-test]')) b.disabled = running;
+    for (const b of list.querySelectorAll<HTMLButtonElement>('button[data-test]')) b.disabled = running || !!unable(page);
     stop.hidden = !running;
     card.setStatus(!r ? '' : r.result ? `${all.find((t) => t.id === r.id)?.name}: ${r.result}` : `${all.find((t) => t.id === r.id)?.name}: ${r.step}`);
   };
@@ -258,11 +262,13 @@ export function testsCard(card: Card, page: TestPage): void {
     b.type = 'button';
     b.dataset.test = t.id;
     b.textContent = 'Run';
+    b.disabled = !!unable(page);
+    b.title = unable(page) ?? '';
     b.addEventListener('click', () => start(t.id));
     const text = document.createElement('div');
     text.innerHTML = '<strong></strong><p></p>';
     (text.querySelector('strong') as HTMLElement).textContent = t.name;
-    (text.querySelector('p') as HTMLElement).textContent = t.about;
+    (text.querySelector('p') as HTMLElement).textContent = unable(page) ? `${t.about} ${unable(page)}.` : t.about;
     row.append(b, text);
     list.append(row);
   }
@@ -281,7 +287,7 @@ export function testsCard(card: Card, page: TestPage): void {
   show(r && r.printer === page.printer ? r : null);
   const asked = new URLSearchParams(location.search).get('test');
   if (r && !r.result && r.printer === page.printer) void tick();
-  else if (asked && all.some((t) => t.id === asked)) {
+  else if (asked && all.some((t) => t.id === asked) && !unable(page)) {
     const u = new URL(location.href);
     u.searchParams.delete('test');
     history.replaceState(null, '', u);       // a reload doesn't start it again

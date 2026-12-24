@@ -87,11 +87,11 @@ settings pick **Octo/Klipper** and the host `http://<sim host>:7125`.
 tab.
 
 The slicer's start G-code needs the macros it calls (`PRINT_START` ...).
-The deltas run Kiln OS's config of that printer by default, with its
-`PRINT_START`, macros and extras (`py/kiln_flsun_config.py`); the Simulator
-Settings card's **Printer config** switches to the bare hardware config
-(`&config=stock`), and on the Creator 5 to Kiln's tool changer
-(`&config=kiln`). That one restarts the printer.
+The Simulator Settings card's **Printer config** switches to Kiln OS's
+config (`&config=kiln`): on the deltas its `PRINT_START`, macros and extras
+(`py/kiln_flsun_config.py`, when `py/stage.sh` had a Kiln OS tree with the
+FLSun printers), on the Creator 5 Kiln's tool changer. That restarts the
+printer.
 
 ## Which printer HelixScreen shows
 

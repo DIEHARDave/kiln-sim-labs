@@ -413,11 +413,12 @@ function settingRow(label: string, control: HTMLElement, note = ''): HTMLElement
   settingsCard.body.appendChild(row);
   return row;
 }
-// Kiln OS's own config: the deltas' default (their PRINT_START, macros
-// and extras; ?config=stock for the bare hardware config), the Creator 5's
-// with ?config=kiln (its tool changer)
+// Kiln OS's own config with ?config=kiln: the deltas' PRINT_START, macros
+// and extras (staged from a Kiln OS tree with the FLSun printers, which no
+// Kiln OS release has yet: py/stage.sh), the Creator 5's tool changer;
+// else the bare hardware config
 const kilnConfig = deltaProfile
-  ? !!deltaProfile.board?.kilnConfig && params.get('config') !== 'stock'
+  ? !!deltaProfile.board?.kilnConfig && params.get('config') === 'kiln'
   : params.get('config') === 'kiln';
 // Kiln OS's build for that config: its latest release or a development
 // branch (?build=; py/stage.sh). The deltas are on no release yet
@@ -466,9 +467,7 @@ const kilnBuild: KilnBuild = (() => {
         const state = String((klippy as KlippyTransport).statusOf('print_stats')?.state ?? '');
         if ((state === 'printing' || state === 'paused')
             && !confirm('A print is running. Changing the config restarts the printer and ends it. Change it?')) return;
-        if (deltaProfile) {
-          if (v === 'stock') params.set('config', 'stock'); else params.delete('config');
-        } else if (v === 'kiln') params.set('config', 'kiln'); else params.delete('config');
+        if (v === 'kiln') params.set('config', 'kiln'); else params.delete('config');
         location.search = params.toString();
       }, 'Printer config'), "Kiln OS's own config (PRINT_START, macros, extras) or the bare hardware one. Changing it restarts the printer");
   }
@@ -541,7 +540,7 @@ const loadCard = emulated ? cards.add('hostload', 'Host load', ICONS.load) : nul
 // console and HelixScreen show them; on server/'s Moonraker
 if (emulated && !klipperEngine) {
   const testCard = cards.add('tests', 'Tests', ICONS.tests);
-  const page = { printer: powerKey, powerOff, cut: pullThePlug, plugIn: plugBackIn };
+  const page = { printer: powerKey, powerOff, kilnConfig, cut: pullThePlug, plugIn: plugBackIn };
   if (powerOff) testsCard(testCard, page);
   else void serverReady.then((on) => {
     if (on) testsCard(testCard, page);
@@ -839,7 +838,7 @@ if (delta && klippy && deltaProfile?.board && !powerOff) {
     const [disk, bridge] = await Promise.all([diskReady, serverReady]);
     startSession({
       ...board,
-      // Kiln OS's own config (its PRINT_START and macros), unless ?config=stock
+      // Kiln OS's own config (its PRINT_START and macros) with ?config=kiln
       config: kilnConfig && board.kilnConfig ? board.kilnConfig : board.config,
       speed,
       disk,
