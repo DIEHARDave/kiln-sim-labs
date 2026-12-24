@@ -26,7 +26,7 @@ touch "$T/home/klipper/printer_data/gcodes/.keep" "$T/home/klipper/printer_data/
 mkdir -p "$T/home/pyodide/printer_data" && touch "$T/home/pyodide/printer_data/.keep"
 (cd "$KLIPPY" && find . -name __pycache__ -prune -o \( -name '*.py' -o -name '*.cfg' \) -print | cpio -pdm --quiet "$T/klippy")
 cp "$SIM/public/klippy/c_helper.so" "$T/klippy/chelper/"
-cp "$HERE/greenlet.py" "$HERE/kiln_lockstep.py" "$T/home/pyodide/"
+cp "$HERE/greenlet.py" "$HERE/kiln_lockstep.py" "$HERE/kiln_shims.py" "$T/home/pyodide/"
 cp "$HERE"/config/*.cfg "$T/config/"
 # Kiln OS's own Creator 5 config (config/c5-kiln.cfg, config/kiln/)
 python3 "$HERE/kiln_c5_config.py" "${KILN:-$HOME/workspace/kiln-c5-integration3}" "$T/config"
@@ -58,6 +58,22 @@ jq -n --arg rn "${KILN_RELEASE_NAME:-v1.3.0}" \
 # there is one (the page's ?config=kiln on the deltas)
 if [ -d "$KDEV/klipper/flsunt1" ]; then
     python3 "$HERE/kiln_flsun_config.py" "$KDEV" "$T/config"
+fi
+# Your own Klipper add-ons, on top: the simulator has none, only the
+# hardware they use (the Peripherals card). KILN_SIM_ADDONS names folders
+# (colon-separated) laid over the printer's files: klippy/extras/*.py, a
+# Python package of its own in home/pyodide/, and its printer config as
+# config/kiln-sim-<name>.cfg, which the page's configs include
+if [ -n "${KILN_SIM_ADDONS:-}" ]; then
+    IFS=: read -ra ADDONS <<< "$KILN_SIM_ADDONS"
+    for a in "${ADDONS[@]}"; do
+        (cd "$a" && find . -name __pycache__ -prune -o -type f -print | cpio -pdmu --quiet "$T")
+        (cd "$a" && find . -name __pycache__ -prune -o -name '*.py' -print | sed 's|^\.||') >> "$T/home/pyodide/kiln-sim-addons.txt"
+        for c in "$a"/config/kiln-sim-*.cfg; do
+            if [ -f "$c" ] && [ -d "$T/config/dev" ]; then cp "$c" "$T/config/dev/"; fi
+        done
+        echo "add-on on top: $a"
+    done
 fi
 rm -f "$SIM/public/klippy/klippy.zip"
 (cd "$T" && zip -qr "$SIM/public/klippy/klippy.zip" .)

@@ -491,26 +491,42 @@ def _no_resource():
         sys.modules['resource'] = m
 
 def _config_extras(config_file):
-    # a config that brings Kiln extras of its own (its first line:
-    # "# kiln-sim: extras <dir>", py/kiln_flsun_config.py): them over
-    # klippy's, before klippy loads any (this tab's FS only)
+    # what a config brings of its own, in its first lines ("# kiln-sim:
+    # ...", py/kiln_flsun_config.py), before klippy loads anything (this
+    # tab's FS only):
+    #   extras <dir>   Kiln extras, over klippy's
+    #   device <file>  the printer's /etc/kiln/device.json
     import shutil
+    here = os.path.dirname(config_file)
     with open(config_file) as f:
-        first = f.readline().split()
-    if first[:3] != ['#', 'kiln-sim:', 'extras'] or len(first) < 4:
-        return
-    src = os.path.join(os.path.dirname(config_file), first[3])
-    dst = os.path.join(os.path.dirname(klippy.__file__), 'extras')
-    for name in sorted(os.listdir(src)):
-        if name.endswith('.py'):
-            shutil.copy(os.path.join(src, name), os.path.join(dst, name))
-    logging.info("kiln: extras from %s", src)
+        lines = []
+        for line in f:
+            words = line.split()
+            if words[:2] != ['#', 'kiln-sim:'] or len(words) < 4:
+                break
+            lines.append(words[2:4])
+    for what, arg in lines:
+        src = os.path.join(here, arg)
+        if what == 'extras':
+            dst = os.path.join(os.path.dirname(klippy.__file__), 'extras')
+            for name in sorted(os.listdir(src)):
+                if name.endswith('.py'):
+                    shutil.copy(os.path.join(src, name), os.path.join(dst, name))
+            logging.info("kiln: extras from %s", src)
+        elif what == 'device':
+            os.makedirs('/etc/kiln', exist_ok=True)
+            shutil.copy(src, '/etc/kiln/device.json')
+            logging.info("kiln: /etc/kiln/device.json from %s", src)
 
 def run(config_file, hostname=None):
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format='%(message)s')
     _no_resource()
     _config_extras(config_file)
+    # add-ons laid on top (py/stage.sh: KILN_SIM_ADDONS): the simulator's
+    # threads, clock and ports as they load (py/kiln_shims.py)
+    import kiln_shims
+    kiln_shims.install()
     if hostname:
         # the printer's own host name (klippy's info, as Moonraker and
         # HelixScreen see it: HelixScreen knows printers by it)
@@ -526,6 +542,7 @@ def run(config_file, hostname=None):
                   'linux_version': '?'}
     while True:
         r = LockstepReactor()
+        kiln_shims.attach(r)
         printer = klippy.Printer(r, None, start_args)
         _publish_status(printer)
         if api_fd is not None:
