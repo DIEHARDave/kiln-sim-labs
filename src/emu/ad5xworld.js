@@ -45,6 +45,9 @@ export class Ad5xWorld {
     this.cut = false;
     /** @type {(() => void) | null} the blade went through (the IFS's strand) */
     this.onCut = null;
+    this.e = null;
+    /** @type {((mm: number) => void) | null} the extruder turned (the strand in its gears) */
+    this.onExtrude = null;
     this.log = [];
   }
 
@@ -60,6 +63,10 @@ export class Ad5xWorld {
       this.xPressed = pressed;
       this.eboard.setInput(X_SWITCH.port, X_SWITCH.pin, pressed ? 0 : 1);
     }
+    // the filament pushed, from the toolhead board's own steps
+    const e = this.eboard.motorAngles(1)[0];
+    if (this.e !== null && e !== this.e) this.onExtrude?.(e - this.e);
+    this.e = e;
     this.knife();
   }
 

@@ -3,7 +3,8 @@
 // LaneTag Bridge (a PN532 and a scale on USB; src/emu/pn532.js), with a tag
 // to lay on it and a weight for the scale. A Flashforge VDS dryer
 // (src/emu/vds.js). A USB camera: the chamber from the 3D view, served as
-// Kiln serves a camera (server/camera.py). And the delta's level switch
+// Kiln serves a camera (server/camera.py). The AD5X's IFS (src/emu/
+// ad5xifs.js): its cable, its power, its spools. And the delta's level switch
 // (its Z probe) plugged in or not: unplugged, Kiln OS's config turns
 // probing off as on a printer without one (_KILN_PROBE enabled: False).
 //
@@ -28,6 +29,9 @@ export interface PeripheralState {
   vdsRoom: number;          // the room's humidity (%), where an idle chamber creeps back to
   vdsFast: boolean;         // the dryer's clock at 60x the printer's (an 8 h run in 8 min)
   vdsFaults: string[];      // each chamber's fault (src/emu/vds.js FAULTS, '' none)
+  ifsPlugged: boolean;      // the AD5X's IFS: its cable in (IFS_PRINTERS)
+  ifsPowered: boolean;      // ... on
+  ifsSpools: number;        // ... a spool on channel n+1: bit n
 }
 export interface TagImage { uid: number[]; memory: Uint8Array }
 
@@ -68,6 +72,10 @@ const VDS_FAULTS: [string, string][] = [['', 'None'], ['humidity', 'Humidity sen
   ['temperature', 'Temperature'], ['fan', 'Fan']];
 // printers whose Kiln config has the probe guard (_KILN_PROBE)
 export const PROBE_PRINTERS = ['flsunt1', 'flsunv400'];
+// printers with an IFS on a port of their own (py/kiln_ad5x_config.py)
+const IFS_PRINTERS = ['ad5x'];
+const IFS_PATH = '/dev/ad5x-ifs';
+const IFS_READY = 5; // src/emu/ad5xifs.js STATE_READY
 
 // Spools' tags as their makers' writers leave them (OpenSpool), and a
 // blank one to write
@@ -94,6 +102,8 @@ export function loadPeripherals(printer: string): PeripheralState {
     tag: typeof s.tag === 'string' ? s.tag : null, camera: !!s.camera, probe: s.probe !== false,
     vds: !!s.vds, vdsPlugged: s.vdsPlugged !== false, vdsRoom: Number(s.vdsRoom) || 45, vdsFast: !!s.vdsFast,
     vdsFaults: [0, 1].map((i) => (typeof faults[i] === 'string' ? faults[i] : '')),
+    ifsPlugged: s.ifsPlugged !== false, ifsPowered: s.ifsPowered !== false,
+    ifsSpools: typeof s.ifsSpools === 'number' ? s.ifsSpools & 15 : 0b0111, // new: channels 1 to 3
   };
 }
 function save(printer: string, s: PeripheralState): void {
@@ -127,6 +137,12 @@ export function vdsSetup(s: PeripheralState, printer: string) {
     : undefined;
 }
 
+/** What the worker needs for the AD5X's IFS (undefined: not its printer) */
+export function ifsSetup(s: PeripheralState, printer: string) {
+  return IFS_PRINTERS.includes(printer)
+    ? { path: IFS_PATH, plugged: s.ifsPlugged, powered: s.ifsPowered, spools: s.ifsSpools } : undefined;
+}
+
 /** The tag `id` as a new one holds it (null: none) */
 export function tagImage(id: string | null): TagImage | null {
   const t = TAGS.find((x) => x.id === id);
@@ -147,6 +163,9 @@ export interface PeripheralsHooks {
   setVdsFault(chamber: number, fault: string): void; // live
   setVdsRoom(rh: number): void;          // live
   setVdsRate(rate: number): void;        // live
+  plugIfs(on: boolean): void;            // live
+  setIfsPower(on: boolean): void;        // live
+  setIfsSpool(lane: number, on: boolean): void; // live
   server: Promise<boolean>;              // server/ runs (the camera needs its camera.py)
 }
 
@@ -154,13 +173,17 @@ export interface VdsChamberView { state: number; paused: boolean; temp: number; 
   humidityMode: boolean; total: number; fault: string; remaining: number }
 export interface VdsView { version: string; boot: boolean; chambers: VdsChamberView[]; log: string[] }
 
+export interface IfsLaneView { lane: number; loaded: boolean; tip: number; state: number; chan: number }
+
 export interface PeripheralsView {
+  /** The IFS's channels, and filament at the head's sensor (session.onIfs) */
+  ifs(lanes: IfsLaneView[], head: boolean): void;
   /** The VDS's chambers as the dryer sees them (session.onVds) */
   vds(v: VdsView): void;
 }
 
 export function peripheralsCard(card: Card, state: PeripheralState, h: PeripheralsHooks): PeripheralsView {
-  const api: PeripheralsView = { vds: () => {} };
+  const api: PeripheralsView = { vds: () => {}, ifs: () => {} };
   const body = card.body;
   body.classList.add('periph');
   // the switch is a pin; what follows from it is Kiln OS's config's
@@ -175,6 +198,10 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
     if (state.camera && hasCamera(h.printer)) parts.push('camera');
     if (state.vds) parts.push(state.vdsPlugged ? 'VDS' : 'VDS unplugged');
     if (!state.probe && probeRow) parts.push('no level switch');
+    if (IFS_PRINTERS.includes(h.printer)) {
+      const n = [0, 1, 2, 3].filter((c) => state.ifsSpools & (1 << c)).length;
+      parts.push(!state.ifsPlugged ? 'IFS unplugged' : !state.ifsPowered ? 'IFS off' : `IFS, ${n} spool${n === 1 ? '' : 's'}`);
+    }
     card.setStatus(parts.join(', ') || 'none');
   };
   const row = (label: string, control: HTMLElement, note = '') => {
@@ -228,6 +255,8 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
       + 'probe moves and new meshes are refused, PRINT_START prints on the saved default mesh. Changing it restarts the printer');
   }
 
+  if (IFS_PRINTERS.includes(h.printer)) ifsRows();
+
   const kind = () => (!state.reader ? 'off' : state.bridge ? 'bridge' : 'pn532');
   row('Card reader', seg([['off', 'None'], ['pn532', 'PN532 (USB)'], ['bridge', 'LaneTag Bridge']],
     kind, (v) => {
@@ -280,6 +309,81 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
   if (state.bridge) scaleRow();
   status();
   return api;
+
+  // The AD5X's IFS: its cable (its port, there or not), its power, its spools
+  function ifsRows() {
+    row('IFS cable', seg([['in', 'In'], ['out', 'Out']], () => (state.ifsPlugged ? 'in' : 'out'), (v) => {
+      state.ifsPlugged = v === 'in';
+      save(h.printer, state);
+      h.plugIfs(state.ifsPlugged);
+      status();
+    }, 'IFS cable'), `The Flashforge IFS on its own firmware, run by Kiln OS's ifs.py over ${IFS_PATH} (the printer's ttyS4). `
+      + 'Out: its port is gone, as with the cable pulled');
+    const box = document.createElement('span');
+    box.className = 'periph-ifs';
+    let live: IfsLaneView[] | null = null;
+    let head = false;
+    const power = document.createElement('button');
+    power.type = 'button';
+    power.className = 'set-button';
+    const lanes = [0, 1, 2, 3].map((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'periph-lane';
+      b.textContent = String(c + 1);
+      b.addEventListener('click', () => {
+        const on = !(state.ifsSpools & (1 << c));
+        state.ifsSpools ^= 1 << c;
+        save(h.printer, state);
+        h.setIfsSpool(c + 1, on);
+        if (live?.[c]) live[c] = { ...live[c], loaded: on, tip: on ? live[c].tip : 0 };
+        paint();
+        status();
+      });
+      return b;
+    });
+    const headMark = document.createElement('small');
+    headMark.className = 'periph-head';
+    const paint = () => {
+      power.textContent = `IFS: ${state.ifsPowered ? 'On' : 'Off'}`;
+      power.classList.toggle('on', state.ifsPowered);
+      power.setAttribute('aria-pressed', String(state.ifsPowered));
+      lanes.forEach((b, c) => {
+        const l = live?.[c];
+        const loaded = !!(state.ifsSpools & (1 << c));
+        b.classList.toggle('on', loaded);
+        b.classList.toggle('moving', !!l && l.state !== IFS_READY && l.chan === c + 1);
+        b.classList.toggle('off', !state.ifsPowered);
+        b.setAttribute('aria-pressed', String(loaded));
+        b.title = `Channel ${c + 1}: ` + (!loaded ? 'empty: click to put a spool in'
+          : `spool in${l?.tip ? `, strand ${l.tip} mm out` : ''}: click to take it out`);
+      });
+      headMark.textContent = head ? 'filament at the head\'s sensor' : 'head\'s sensor empty';
+      headMark.classList.toggle('on', head);
+    };
+    power.addEventListener('click', () => {
+      state.ifsPowered = !state.ifsPowered;
+      save(h.printer, state);
+      h.setIfsPower(state.ifsPowered);
+      paint();
+      status();
+    });
+    box.append(power, ...lanes, headMark);
+    row('Spools', box, 'Click a channel to put a spool in or take it out (the IFS sees it at once). A load feeds the strand to the head\'s filament sensor');
+    api.ifs = (l, hd) => {
+      live = l;
+      head = hd;
+      // an eject takes a spool out: the next start has it out too
+      const spools = l.reduce((m, x, c) => (x.loaded ? m | (1 << c) : m), 0);
+      if (spools !== state.ifsSpools) {
+        state.ifsSpools = spools;
+        save(h.printer, state);
+        status();
+      }
+      paint();
+    };
+    paint();
+  }
 
   // The camera, live
   function cameraRow() {

@@ -5,7 +5,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import { KilnBoard, LOCKSTEP } from './kilnboard.js';
-import type { FromWorker, Peripherals, ToWorker, VdsView } from './klippy.worker';
+import type { FromWorker, IfsLane, Peripherals, ToWorker, VdsView } from './klippy.worker';
 import type { Status } from '../sim/moonraker';
 import type { DiskFiles } from './disk';
 
@@ -24,6 +24,7 @@ export interface SessionOptions {
   peripherals?: Peripherals;   // the Peripherals card's: what is plugged in
   onTagWrite?: (tag: { uid: number[]; memory: Uint8Array }) => void; // klippy wrote the reader's tag
   onVds?: (v: VdsView) => void; // the VDS dryer's chambers, twice a second
+  onIfs?: (lanes: IfsLane[], head: boolean) => void; // the AD5X's IFS: its channels, twice a second
   onStage?: (s: string) => void;
   onKlippyLoad?: (here: number, host: number) => void; // klippy's load (klippyhost.js)
   onLog?: (s: string) => void;
@@ -60,6 +61,12 @@ export interface Session {
   setVdsRoom(rh: number): void;
   /** The VDS's clock against the printer's (1: real time) */
   setVdsRate(rate: number): void;
+  /** The AD5X's IFS: its cable in or out */
+  plugIfs(on: boolean): void;
+  /** ... powered or not */
+  setIfsPower(on: boolean): void;
+  /** ... a spool in or out of a channel (1-4) */
+  setIfsSpool(lane: number, on: boolean): void;
   /** Pull the plug: the disk as it is (the session is dead after) */
   powerOff(): Promise<DiskFiles>;
 }
@@ -98,6 +105,7 @@ export async function startSession(o: SessionOptions): Promise<Session> {
     else if (m.kind === 'load') o.onKlippyLoad?.(m.here, m.host);
     else if (m.kind === 'reader-write') o.onTagWrite?.(m.tag);
     else if (m.kind === 'vds') o.onVds?.(m.view);
+    else if (m.kind === 'ifs') o.onIfs?.(m.lanes, m.head);
   };
   let onDisk: ((f: DiskFiles) => void) | null = null;
   send({ kind: 'start', boards: all.map((b) => ({ memory: b.board.memory, base: b.board.base, path: b.path })),
@@ -121,6 +129,9 @@ export async function startSession(o: SessionOptions): Promise<Session> {
     setVdsFault: (chamber, fault) => send({ kind: 'vds-fault', chamber, fault }),
     setVdsRoom: (rh) => send({ kind: 'vds-room', rh }),
     setVdsRate: (rate) => send({ kind: 'vds-rate', rate }),
+    plugIfs: (on) => send({ kind: 'ifs-plug', on }),
+    setIfsPower: (on) => send({ kind: 'ifs-power', on }),
+    setIfsSpool: (lane, on) => send({ kind: 'ifs-spool', lane, on }),
     powerOff: () => new Promise((resolve) => {
       onDisk = (files) => { worker.terminate(); resolve(files); };
       send({ kind: 'power-off' });

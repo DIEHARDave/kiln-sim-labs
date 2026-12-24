@@ -31,7 +31,7 @@ import { isChristmas } from './xmas/season';
 import { showSleigh } from './xmas/sleigh';
 import { Cards, ICONS, consoleCard } from './cards';
 import { testsCard } from './tests';
-import { loadPeripherals, peripheralsCard, peripheralsConfig, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
+import { loadPeripherals, peripheralsCard, peripheralsConfig, ifsSetup, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
 import * as power from './power';
 import { getLimits, setHost, hostLoadCard } from './hostload';
 
@@ -871,6 +871,9 @@ if (periph) {
     setVdsFault: (chamber, fault) => session?.setVdsFault(chamber, fault),
     setVdsRoom: (rh) => session?.setVdsRoom(rh),
     setVdsRate: (rate) => session?.setVdsRate(rate),
+    plugIfs: (on) => session?.plugIfs(on),
+    setIfsPower: (on) => session?.setIfsPower(on),
+    setIfsSpool: (lane, on) => session?.setIfsSpool(lane, on),
     server: serverReady,
   });
   void serverReady.then((on) => { if (on && !powerOff && hasCamera(profile.id)) cameraFeed(periph.camera); });
@@ -931,8 +934,10 @@ if (delta && klippy && boardProfile?.board && !powerOff) {
         reader: readerSetup(periph),
         camera: periph.camera,
         vds: vdsSetup(periph, profile.id),
+        ifs: ifsSetup(periph, profile.id),
       } : undefined,
       onVds: (v) => periphView?.vds(v),
+      onIfs: (lanes, head) => periphView?.ifs(lanes, head),
       onStage: (s) => { emuStage = s; if (s) klippy.console(s, 'response'); },
       onKlippyLoad: (here, host) => { klippyLoad = { here, host, at: performance.now() }; },
       onLog: (s) => console.log('[klippy]', s),

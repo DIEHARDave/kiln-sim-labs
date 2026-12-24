@@ -10,6 +10,7 @@ import { KilnBoard } from './kilnboard.js';
 import { setupKlippyHost } from './klippyhost.js';
 import { C5World } from './world.js';
 import { Ad5xWorld, addAd5xWeight } from './ad5xworld.js';
+import { addAd5xIfs } from './ad5xifs.js';
 import { readDisk, writeDisk, type DiskFiles } from './disk';
 import { addPn532 } from './pn532.js';
 import { addVds } from './vds.js';
@@ -18,9 +19,12 @@ type TagImage = { uid: number[]; memory: Uint8Array };
 // What the Peripherals card plugs into the printer's host: the config it
 // adds (kiln-sim-peripherals.cfg, next to the printer's config), a card
 // reader (a PN532, or with bridge: a LaneTag Bridge, a PN532 with a scale:
-// grams on it), plugged in or not, a tag on it; a USB camera; a VDS dryer
+// grams on it), plugged in or not, a tag on it; a USB camera; a VDS dryer;
+// the AD5X's IFS: its cable, its power, its spools (bit n: channel n+1)
 export type VdsSetup = { path: string; plugged: boolean; roomRh: number; rate: number; faults: string[] };
-export type Peripherals = { cfg: string; reader?: { path: string; plugged: boolean; tag: TagImage | null; bridge?: boolean; weight?: number }; camera?: boolean; vds?: VdsSetup };
+export type IfsSetup = { path: string; plugged: boolean; powered: boolean; spools: number };
+export type IfsLane = { lane: number; present: boolean; loaded: boolean; tip: number; state: number; chan: number };
+export type Peripherals = { cfg: string; reader?: { path: string; plugged: boolean; tag: TagImage | null; bridge?: boolean; weight?: number }; camera?: boolean; vds?: VdsSetup; ifs?: IfsSetup };
 
 export type ToWorker =
   | { kind: 'start'; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; speed: number; origin: string; bridge?: boolean; hostname?: string; printerName?: string; disk?: DiskFiles; peripherals?: Peripherals }
@@ -43,7 +47,11 @@ export type ToWorker =
   | { kind: 'vds-plug'; on: boolean }
   | { kind: 'vds-fault'; chamber: number; fault: string }
   | { kind: 'vds-room'; rh: number }
-  | { kind: 'vds-rate'; rate: number };
+  | { kind: 'vds-rate'; rate: number }
+  // the AD5X's IFS: its cable in or out, its power, a channel's spool
+  | { kind: 'ifs-plug'; on: boolean }
+  | { kind: 'ifs-power'; on: boolean }
+  | { kind: 'ifs-spool'; lane: number; on: boolean };
 
 export type FromWorker =
   | { kind: 'stage'; text: string }
@@ -58,7 +66,9 @@ export type FromWorker =
   // klippy wrote to the tag on the card reader: what it holds now
   | { kind: 'reader-write'; tag: TagImage }
   // the VDS's chambers (twice a second while there is one)
-  | { kind: 'vds'; view: VdsView };
+  | { kind: 'vds'; view: VdsView }
+  // the IFS's channels, and filament at the head's sensor (twice a second)
+  | { kind: 'ifs'; lanes: IfsLane[]; head: boolean };
 
 export type VdsView = { version: string; boot: boolean; fan: number; rate: number; roomRh: number; log: string[];
   chambers: { state: number; paused: boolean; temp: number; shown: number; rh: number; target: number;
@@ -80,6 +90,7 @@ let board: KilnBoard | null = null; // the main board (its clock for the pace)
 let reader: ReturnType<typeof addPn532> | null = null; // the card reader (Peripherals)
 let readerLater: { plugged?: boolean; tag?: TagImage | null; grams?: number } = {}; // ... before it is there
 let vds: ReturnType<typeof addVds> | null = null; // the Flashforge VDS dryer (Peripherals)
+let ifs: ReturnType<typeof addAd5xIfs> | null = null; // the AD5X's IFS (Peripherals)
 let cameraOn: boolean | null = null; // a USB camera (null: not a Peripherals printer)
 // Kiln's runtime features, as its probe-features writes them at start and
 // when a camera comes or goes (kiln-os board/flsunt1/probe-features)
@@ -167,6 +178,20 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   const ad5xEboard = boards.find((x) => x.path === '/dev/kiln-ad5x-eboard')?.board;
   const ad5x = ad5xEboard ? new Ad5xWorld({ main: b, eboard: ad5xEboard }) : undefined;
   if (ad5x) addAd5xWeight(py.FS, '/dev/ad5x-weight', 43, () => ad5x.load());
+  const is = m.peripherals?.ifs;
+  if (is && ad5x && ad5xEboard) {
+    // a strand at the head's filament sensor reads below 0.30 of full
+    // scale on the toolhead board's PA3 (ifs.cfg), none mid-scale
+    const head = (present: boolean) => ad5xEboard.setAnalog(0, 3, present ? 13107 : 32768);
+    const unit = addAd5xIfs(py.FS, is.path, 44, { loaded: is.spools, clock: () => b.parkTime() / 1e9, onHead: head });
+    head(false);
+    unit.setPower(is.powered);
+    unit.plug(is.plugged);
+    ad5x.onCut = () => unit.cut(); // the cutter's blade through its strand
+    ad5x.onExtrude = (mm) => unit.extrude(mm); // the strand in the extruder's gears
+    ifs = unit;
+    setInterval(() => post({ kind: 'ifs', lanes: unit.lanes(), head: unit.head }), 500);
+  }
   if (world) {
     setInterval(() => post({ kind: 'world', events: world.takeEboardEvents(), tool: world.heldTool(),
                              log: world.log.splice(0) }), 50);
@@ -306,6 +331,12 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     vds?.setRoomHumidity(m.rh);
   } else if (m.kind === 'vds-rate') {
     vds?.setRate(m.rate);
+  } else if (m.kind === 'ifs-plug') {
+    ifs?.plug(m.on);
+  } else if (m.kind === 'ifs-power') {
+    ifs?.setPower(m.on);
+  } else if (m.kind === 'ifs-spool') {
+    ifs?.setSpool(m.lane, m.on);
   } else if (m.kind === 'camera') {
     cameraOn = m.on;
     writeFeatures();

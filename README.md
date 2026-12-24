@@ -95,6 +95,8 @@ never.
   - a USB camera (the deltas, with `server/`): the chamber from the 3D
     view, served as Kiln serves a camera (`server/camera.py`) and listed in
     Moonraker's webcams, so HelixScreen and slicers show it;
+  - the AD5X's IFS (`src/emu/ad5xifs.js`): its cable, its power and its
+    four spools;
   - the deltas' level switch, plugged in or not (Kiln OS's config).
 
   Adding a reader or a dryer restarts the printer; plugging it in and out,
@@ -413,6 +415,15 @@ KILN_CUT_CALIBRATE finds that bottom.
 Klippy runs Kiln OS's AD5X config (`py/kiln_ad5x_config.py`), from the
 Kiln OS release tree the Creator 5's comes from; there is no
 bare-hardware config. In the page: `?engine=emulated&printer=ad5x`.
+
+Its IFS is on Flashforge's firmware, as Kiln OS drives it by default
+(`src/emu/ad5xifs.js`, for `ifs.py`'s serial mode): four channels, each
+with a strand that feeds and pulls move. One fed to the head reads on the
+head's filament sensor (the toolhead board's ADC on PA3), and the extruder
+carries it in its gears. At the bottom of the cutter's lever the blade
+cuts it 25 mm past the sensor, so the IFS's stock 60 mm pull clears it.
+The Peripherals card has the IFS's cable, its power and its four spools.
+Kiln OS's own firmware for the IFS (`ifs.py`'s MCU mode) isn't emulated.
 
 Natively: run each board with `KILN_VCLOCK=<file> -icount
 shift=0,align=off,sleep=on` on a pty, and klippy on the main board's
