@@ -82,7 +82,8 @@ never.
   (it carries on across the reloads). `?test=print` or
   `?test=power-resume` starts one.
   The **Peripherals** card plugs hardware into the printer's host (the
-  emulated deltas, and the emulated Creator 5 on Kiln OS's config):
+  emulated deltas and AD5X, and the emulated Creator 5 on Kiln OS's
+  config):
   - a card reader (`src/emu/pn532.js`): a PN532 on a USB-serial adapter
     (`/dev/ttyUSB0`), or a LaneTag Bridge, a PN532 and an HX711 scale on
     USB (`/dev/ttyACM0`), with a spool tag to lay on it (OpenSpool, or a
@@ -390,6 +391,33 @@ looks for it.
 Its **Printer host** setting puts Moonraker and HelixScreen under the CPU
 and memory of the T1's or the V400's host (measured on them), and the
 **Host load** card shows their load against it (`server/README.md`).
+
+### The Flashforge AD5X's two boards
+
+The AD5X's main board and toolhead board are the same N32G455 as the
+Creator 5's heater and toolhead boards: `kiln-ad5x-mainboard` and
+`kiln-ad5x-eboard` (`qemu/hw/arm/kiln_n32g455.c`) run Kiln OS's own
+builds for them (`klipper/mcu-firmware/`, staged as
+`public/fw/ad5x-mainboard.bin` and `ad5x-eboard.bin` by `py/stage.sh`).
+The main board steps the CoreXY motors and Z through TMC2209s on
+single-wire UARTs, heats the bed and reads the Y and Z switches and the
+bed weighing board's probe line; the toolhead board heats the hotend
+behind its 24 V switch and steps the extruder. What crosses between them
+is `src/emu/ad5xworld.js`: the X switch is on the toolhead board, set
+from the head's place on the main board. It also answers for the weighing
+board on its host UART (tare, read: the nozzle's push on the bed), and is
+the cutter, the lever at the frame's front left: the head pushes it in
+from x 1 to its bottom at x -2, and its Hall sensor (eboard PA2) follows.
+KILN_CUT_CALIBRATE finds that bottom.
+
+Klippy runs Kiln OS's AD5X config (`py/kiln_ad5x_config.py`), from the
+Kiln OS release tree the Creator 5's comes from; there is no
+bare-hardware config. In the page: `?engine=emulated&printer=ad5x`.
+
+Natively: run each board with `KILN_VCLOCK=<file> -icount
+shift=0,align=off,sleep=on` on a pty, and klippy on the main board's
+clock (`KILN_VCLOCK=<main board's file>`); the X switch has no host
+there (home X in the page, or `SET_KINEMATIC_POSITION`).
 
 ### In the browser
 
