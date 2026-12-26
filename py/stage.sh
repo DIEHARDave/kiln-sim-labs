@@ -67,8 +67,18 @@ fi
 if [ -n "${KILN_SIM_ADDONS:-}" ]; then
     IFS=: read -ra ADDONS <<< "$KILN_SIM_ADDONS"
     for a in "${ADDONS[@]}"; do
-        (cd "$a" && find . -name __pycache__ -prune -o -type f -print | cpio -pdmu --quiet "$T")
-        (cd "$a" && find . -name __pycache__ -prune -o -name '*.py' -print | sed 's|^\.||') >> "$T/home/pyodide/kiln-sim-addons.txt"
+        [ -d "$a" ] || { echo "KILN_SIM_ADDONS: no folder $a" >&2; exit 1; }
+        files() { (cd "$a" && find . \( -name __pycache__ -o -name .git \) -prune -o -type f "$@" -print); }
+        # an add-on brings its own modules, not another of Klipper's or Kiln's
+        files -name '*.py' | while read -r f; do
+            if [ -e "$T/$f" ]; then
+                echo "warning: $a: ${f#./} replaces the one there (Klipper's, Kiln's or another add-on's)" >&2
+            elif [[ $f == ./klippy/extras/* ]] && compgen -G "$T/config/*/*extras/${f##*/}" > /dev/null; then
+                echo "warning: $a: ${f#./} is one of Kiln's too, and Kiln's is used with its configs" >&2
+            fi
+        done
+        files | (cd "$a" && cpio -pdmu --quiet "$T")
+        files -name '*.py' | sed 's|^\.||' >> "$T/home/pyodide/kiln-sim-addons.txt"
         for c in "$a"/config/kiln-sim-*.cfg; do
             if [ -f "$c" ] && [ -d "$T/config/dev" ]; then cp "$c" "$T/config/dev/"; fi
         done
