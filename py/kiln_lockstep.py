@@ -21,7 +21,7 @@ import logging, os, sys, time, types
 import js
 from pyodide.ffi import run_sync
 
-KLIPPY = '/klippy'
+KLIPPY = os.environ.get('KILN_KLIPPY', '/klippy')  # (natively: py/native/kiln_native.py)
 sys.path[:0] = [KLIPPY]
 DEVICE = '/dev/kiln'
 
@@ -83,14 +83,18 @@ util.clear_hupcl = lambda fd: None
 
 # klippy's executor (virtual_sdcard's file reads) without its thread: its
 # submit() runs the call inline when it isn't waiting for work
-import extras.aio_executor as aio_executor
-class InlineExecutor(aio_executor.Executor):
-    def __init__(self, reactor, thread_name=""):
-        self.reactor = reactor
-        self._wait_for_work = False
-    def join(self):
-        pass
-aio_executor.Executor = InlineExecutor
+try:
+    import extras.aio_executor as aio_executor
+except ImportError:
+    aio_executor = None     # an older klippy (Sovol's M1D) has none
+if aio_executor is not None:
+    class InlineExecutor(aio_executor.Executor):
+        def __init__(self, reactor, thread_name=""):
+            self.reactor = reactor
+            self._wait_for_work = False
+        def join(self):
+            pass
+    aio_executor.Executor = InlineExecutor
 
 # No programs run in the browser (git for INSTALL_PLUGIN, flashing tools):
 # Kiln reports the OSError it gets, here one that says why
@@ -197,9 +201,28 @@ class _Charge:
 # The reactor: sleeping is letting the board run
 ######################################################################
 
+class _LockstepPoll:
+    # An older reactor (Sovol's M1D) has no _check_fd_activity: its
+    # dispatch loop calls poll() itself. This poll object routes that call
+    # through the reactor's lockstep wait.
+    def __init__(self, reactor_, poll):
+        self._reactor = reactor_
+        self._poll = poll
+        self.register = poll.register
+        self.unregister = poll.unregister
+        self.modify = poll.modify
+    def poll(self, timeout_ms=None):
+        timeout = 0. if timeout_ms is None or timeout_ms < 0 else timeout_ms / 1000.
+        return self._reactor._check_fd_activity(timeout)
+
+_OLD_REACTOR = not hasattr(reactor.PollReactor, '_check_fd_activity')
+
 class LockstepReactor(reactor.PollReactor):
     def __init__(self):
         reactor.PollReactor.__init__(self)
+        if _OLD_REACTOR:
+            self._raw_poll = self._poll
+            self._poll = _LockstepPoll(self, self._raw_poll)
         self.serial_readers = []
         self._charge = _Charge()
         self._set_time(run_sync(js.kilnHost.parkTime()))
@@ -254,10 +277,14 @@ class LockstepReactor(reactor.PollReactor):
         if waketime == self.monotonic():
             waketime += 0.000001
         return reactor.PollReactor.pause(self, waketime)
+    def _poll_now(self):
+        if _OLD_REACTOR:
+            return self._raw_poll.poll(0)
+        return reactor.PollReactor._check_fd_activity(self, 0.)
     def _check_fd_activity(self, timeout):
         self._pay()
         sq_next = self._pump()
-        res = reactor.PollReactor._check_fd_activity(self, 0.)
+        res = self._poll_now()
         if timeout <= 0.:
             self._spin_check(res)
         if res or timeout <= 0.:
@@ -267,9 +294,12 @@ class LockstepReactor(reactor.PollReactor):
         if waketime > now:
             self._advance(waketime)
             self._pump()
-        return reactor.PollReactor._check_fd_activity(self, 0.)
+        return self._poll_now()
     def _sys_pause(self, waketime):
         self._pay()
+        # (what klippy just queued goes out now, not after the pause: a
+        # firmware restart sends "reset", pauses and closes the port)
+        self._pump()
         while self.monotonic() < waketime:
             self._advance(waketime)
             self._pump()
@@ -292,7 +322,9 @@ class LockstepReactor(reactor.PollReactor):
 # serialhdl: the session without its background thread
 ######################################################################
 
-def _start_session(self, serial_dev, serial_fd_type=b'u', client_id=0):
+def _start_session(self, serial_dev, serial_fd_type=b'u', client_id=0,
+                   identify_timeout=5.):
+    # (the timeout: Sovol's klippy passes its own)
     self.serial_dev = serial_dev
     self.serialqueue = self.ffi_main.gc(
         self.ffi_lib.serialqueue_alloc(serial_dev.fileno(), serial_fd_type,
@@ -300,7 +332,7 @@ def _start_session(self, serial_dev, serial_fd_type=b'u', client_id=0):
         self.ffi_lib.serialqueue_free)
     self.kiln_response = self.ffi_main.new('struct pull_queue_message *')
     self.reactor.serial_readers.append(self)
-    return _orig_start_session_rest(self, serial_fd_type)
+    return _orig_start_session_rest(self, serial_fd_type, identify_timeout)
 
 def kiln_pump(self):
     # The background thread's loop, for the messages waiting now
@@ -332,11 +364,11 @@ def kiln_pump(self):
                               self.warn_prefix)
     return next_t
 
-def _orig_start_session_rest(self, serial_fd_type):
+def _orig_start_session_rest(self, serial_fd_type, identify_timeout):
     # serialhdl.SerialReader._start_session after its thread start
     import msgproto
     completion = self.reactor.register_callback(self._get_identify_data)
-    identify_data = completion.wait(self.reactor.monotonic() + 5.)
+    identify_data = completion.wait(self.reactor.monotonic() + identify_timeout)
     if identify_data is None:
         logging.info("%sTimeout on connect", self.warn_prefix)
         self.disconnect()
@@ -368,9 +400,15 @@ def _disconnect(self):
         self.serial_dev.close()
         self.serial_dev = None
     # Abort any waiting commands and then restore ability to wait
-    self.abort_wait_acks()
-    self.pending_notifications.clear()
-    self.can_wait_acks = True
+    # (an older klippy, as Sovol's, only completes the notifications)
+    if hasattr(self, 'abort_wait_acks'):
+        self.abort_wait_acks()
+        self.pending_notifications.clear()
+        self.can_wait_acks = True
+    else:
+        for pn in self.pending_notifications.values():
+            pn.complete(None)
+        self.pending_notifications.clear()
 
 serialhdl.SerialReader._start_session = _start_session
 serialhdl.SerialReader.kiln_pump = kiln_pump
