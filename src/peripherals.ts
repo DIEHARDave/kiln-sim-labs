@@ -15,6 +15,7 @@
 
 import type { Card } from './cards';
 import { ntag215, openspoolNdef, uidFor } from './emu/pn532.js';
+import { store, stored } from './storage';
 
 export interface PeripheralState {
   reader: boolean;          // a card reader is part of this printer
@@ -22,6 +23,7 @@ export interface PeripheralState {
   weight: number;           // grams on the bridge's scale
   plugged: boolean;         // ... and plugged in
   tag: string | null;       // the tag on it (TAGS' id)
+  written: Record<string, string>; // TAGS' id -> what klippy wrote on that tag: its memory, in hex
   camera: boolean;          // a USB camera plugged in
   probe: boolean;           // the level switch (Z probe) plugged in (PROBE_PRINTERS)
   vds: boolean;             // a Flashforge VDS dryer is part of this printer
@@ -94,20 +96,25 @@ const key = (printer: string) => `kiln-sim.peripherals.${printer}`;
 export function loadPeripherals(printer: string): PeripheralState {
   let s: Record<string, unknown> = {};
   try {
-    s = JSON.parse(localStorage.getItem(key(printer)) ?? '{}') ?? {};
+    s = JSON.parse(stored(key(printer)) ?? '{}') ?? {};
   } catch { /* nothing saved, or not ours: the defaults */ }
   const faults = Array.isArray(s.vdsFaults) ? s.vdsFaults : [];
   return {
     reader: !!s.reader, bridge: !!s.bridge, weight: Math.max(0, Number(s.weight) || 0), plugged: s.plugged !== false,
-    tag: typeof s.tag === 'string' ? s.tag : null, camera: !!s.camera, probe: s.probe !== false,
+    tag: typeof s.tag === 'string' ? s.tag : null, written: writtenTags(s.written), camera: !!s.camera, probe: s.probe !== false,
     vds: !!s.vds, vdsPlugged: s.vdsPlugged !== false, vdsRoom: Number(s.vdsRoom) || 45, vdsFast: !!s.vdsFast,
     vdsFaults: [0, 1].map((i) => (typeof faults[i] === 'string' ? faults[i] : '')),
     ifsPlugged: s.ifsPlugged !== false, ifsPowered: s.ifsPowered !== false,
     ifsSpools: typeof s.ifsSpools === 'number' ? s.ifsSpools & 15 : 0b0111, // new: channels 1 to 3
   };
 }
+const TAG_BYTES = ntag215(uidFor(''), []).length;
+function writtenTags(v: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries(v ?? {}).filter(([id, hex]) => TAGS.some((t) => t.id === id)
+    && typeof hex === 'string' && hex.length === TAG_BYTES * 2 && /^[0-9a-f]*$/.test(hex)));
+}
 function save(printer: string, s: PeripheralState): void {
-  localStorage.setItem(key(printer), JSON.stringify(s));
+  store(key(printer), JSON.stringify(s));
 }
 
 /** kiln-sim-peripherals.cfg for these peripherals ('' : none): the hardware
@@ -126,14 +133,14 @@ export function peripheralsConfig(s: PeripheralState, printer: string, kilnConfi
 
 /** What the worker needs for the card reader (undefined: none) */
 export function readerSetup(s: PeripheralState) {
-  return s.reader ? { path: readerPath(s), plugged: s.plugged, tag: tagImage(s.tag), bridge: s.bridge, weight: s.weight }
+  return s.reader ? { path: readerPath(s), plugged: s.plugged, tag: tagImage(s.tag, s.written), bridge: s.bridge, weight: s.weight }
     : undefined;
 }
 
 /** What the worker needs for the VDS (undefined: none) */
 export function vdsSetup(s: PeripheralState, printer: string) {
   return s.vds
-    ? { path: vdsPath(s, printer), plugged: s.vdsPlugged, roomRh: s.vdsRoom, rate: s.vdsFast ? 60 : 1, faults: s.vdsFaults.slice() }
+    ? { path: vdsPath(s, printer), socket: printer === 'creator5pro', plugged: s.vdsPlugged, roomRh: s.vdsRoom, rate: s.vdsFast ? 60 : 1, faults: s.vdsFaults.slice() }
     : undefined;
 }
 
@@ -143,12 +150,23 @@ export function ifsSetup(s: PeripheralState, printer: string) {
     ? { path: IFS_PATH, plugged: s.ifsPlugged, powered: s.ifsPowered, spools: s.ifsSpools } : undefined;
 }
 
-/** The tag `id` as a new one holds it (null: none) */
-export function tagImage(id: string | null): TagImage | null {
+/** The tag `id` as it was last written, else as a new one holds it (null: none) */
+export function tagImage(id: string | null, written: Record<string, string> = {}): TagImage | null {
   const t = TAGS.find((x) => x.id === id);
   if (!t) return null;
   const uid = uidFor(t.id);
-  return { uid, memory: ntag215(uid, t.spool ? openspoolNdef(t.spool as never) : []) };
+  const hex = written[t.id];
+  return { uid, memory: hex ? Uint8Array.from(hex.match(/../g)!, (b) => parseInt(b, 16))
+    : ntag215(uid, t.spool ? openspoolNdef(t.spool as never) : []) };
+}
+
+/** klippy wrote `tag`: it holds that from now on. Its id (null: not one of TAGS) */
+export function keepTag(printer: string, s: PeripheralState, tag: TagImage): string | null {
+  const t = TAGS.find((x) => uidFor(x.id).join() === Array.from(tag.uid).join());
+  if (!t) return null;
+  s.written[t.id] = Array.from(tag.memory, (b) => b.toString(16).padStart(2, '0')).join('');
+  save(printer, s);
+  return t.id;
 }
 
 export interface PeripheralsHooks {
@@ -178,12 +196,14 @@ export interface IfsLaneView { lane: number; loaded: boolean; tip: number; state
 export interface PeripheralsView {
   /** The IFS's channels, and filament at the head's sensor (session.onIfs) */
   ifs(lanes: IfsLaneView[], head: boolean): void;
+  /** klippy wrote the tag on the reader (session.onTagWrite) */
+  tagWritten(tag: TagImage): void;
   /** The VDS's chambers as the dryer sees them (session.onVds) */
   vds(v: VdsView): void;
 }
 
 export function peripheralsCard(card: Card, state: PeripheralState, h: PeripheralsHooks): PeripheralsView {
-  const api: PeripheralsView = { vds: () => {}, ifs: () => {} };
+  const api: PeripheralsView = { vds: () => {}, ifs: () => {}, tagWritten: () => {} };
   const body = card.body;
   body.classList.add('periph');
   // the switch is a pin; what follows from it is Kiln OS's config's
@@ -293,18 +313,33 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
     lay.textContent = state.tag ? 'Take it off' : 'Lay it on the reader';
     lay.classList.toggle('on', !!state.tag);
     pick.disabled = !!state.tag;
+    fresh.hidden = !state.written[state.tag ?? pick.value];
   };
+  // a tag klippy wrote keeps it; this makes it the new one again
+  const fresh = document.createElement('button');
+  fresh.type = 'button';
+  fresh.className = 'set-button';
+  fresh.textContent = 'As new';
+  fresh.title = 'What was written on this tag is gone: it holds what a new one does';
+  fresh.addEventListener('click', () => {
+    delete state.written[state.tag ?? pick.value];
+    save(h.printer, state);
+    if (state.tag) h.setTag(tagImage(state.tag));
+    mark();
+  });
+  pick.addEventListener('change', () => mark());
+  api.tagWritten = (tag) => { if (keepTag(h.printer, state, tag)) mark(); };
   lay.addEventListener('click', () => {
     state.tag = state.tag ? null : pick.value;
     save(h.printer, state);
-    h.setTag(tagImage(state.tag));
+    h.setTag(tagImage(state.tag, state.written));
     mark();
     status();
   });
   const tagBox = document.createElement('span');
   tagBox.className = 'periph-tagbox';
-  tagBox.append(pick, lay);
-  row('Tag', tagBox, 'A spool\'s NFC tag (NTAG215). Laid on, the reader finds it');
+  tagBox.append(pick, lay, fresh);
+  row('Tag', tagBox, 'A spool\'s NFC tag (NTAG215). Laid on, the reader finds it. What the printer writes on it stays on it');
   mark();
   if (state.bridge) scaleRow();
   status();

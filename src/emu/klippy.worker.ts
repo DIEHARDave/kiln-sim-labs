@@ -21,7 +21,7 @@ type TagImage = { uid: number[]; memory: Uint8Array };
 // reader (a PN532, or with bridge: a LaneTag Bridge, a PN532 with a scale:
 // grams on it), plugged in or not, a tag on it; a USB camera; a VDS dryer;
 // the AD5X's IFS: its cable, its power, its spools (bit n: channel n+1)
-export type VdsSetup = { path: string; plugged: boolean; roomRh: number; rate: number; faults: string[] };
+export type VdsSetup = { path: string; socket: boolean; plugged: boolean; roomRh: number; rate: number; faults: string[] };
 export type IfsSetup = { path: string; plugged: boolean; powered: boolean; spools: number };
 export type IfsLane = { lane: number; present: boolean; loaded: boolean; tip: number; state: number; chan: number };
 export type Peripherals = { cfg: string; reader?: { path: string; plugged: boolean; tag: TagImage | null; bridge?: boolean; weight?: number }; camera?: boolean; vds?: VdsSetup; ifs?: IfsSetup };
@@ -146,7 +146,7 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   const vs = m.peripherals?.vds;
   if (vs) {
     // its clock is the printer's
-    vds = addVds(py.FS, vs.path, 42, { now: () => b.parkTime() / 1e9, roomRh: vs.roomRh });
+    vds = addVds(py.FS, vs.path, 42, { now: () => b.parkTime() / 1e9, roomRh: vs.roomRh, socket: vs.socket });
     vds.setRate(vs.rate);
     vs.faults.forEach((f, i) => vds!.setFault(i, f));
     vds.plug(vs.plugged);
