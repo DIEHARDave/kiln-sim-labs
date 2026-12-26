@@ -867,8 +867,9 @@ if (periph) {
 let cameraTimer = 0;
 let cameraGen = 0; // a frame in flight from an older feed starts no timer
 function cameraFeed(on: boolean): void {
-  void fetch('/kiln-camera/plug', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const plug = () => void fetch('/kiln-camera/plug', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ on }) }).catch(() => undefined);
+  plug();
   clearTimeout(cameraTimer);
   const gen = ++cameraGen;
   if (!on) return;
@@ -891,7 +892,14 @@ function cameraFeed(on: boolean): void {
         // anything else, or no answer, means no camera server (it goes
         // when Moonraker's container restarts): no one can be watching,
         // so the slow rate until it answers again
-        .then(async (r) => { watched = r.status === 204 || (r.status === 200 && (await r.json()).watched !== false); })
+        .then(async (r) => {
+          watched = r.status === 204;
+          if (r.status !== 200) return;
+          const answer = await r.json();
+          watched = answer.watched !== false;
+          // it restarted since (null: nobody told it): the camera is in
+          if (answer.on === null && gen === cameraGen) plug();
+        })
         .catch(() => { watched = false; }).finally(next);
     }, 'image/jpeg', 0.75);
   };

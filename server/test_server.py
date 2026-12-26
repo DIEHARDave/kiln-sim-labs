@@ -1,4 +1,4 @@
-# limits.py, bridge.py and origins.py: who may use them, and what they take
+# limits.py, camera.py, bridge.py and origins.py: who may use them, and what they take
 #   python3 -m unittest discover server
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
@@ -14,6 +14,7 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import camera  # noqa: E402
 import limits  # noqa: E402
 import origins  # noqa: E402
 
@@ -56,6 +57,7 @@ class Origins(unittest.TestCase):
 CONTAINERS = [
     {"Names": ["/kiln-sim-moonraker"], "Labels": {limits.LABEL: limits.PROJECT}},
     {"Names": ["/kiln-sim-helix-kiln-480x272"], "Labels": {limits.LABEL: limits.PROJECT}},
+    {"Names": ["/kiln-sim-camera"], "Labels": {limits.LABEL: limits.PROJECT}},
     {"Names": ["/kiln-sim-limits"], "Labels": {limits.LABEL: limits.PROJECT}},
     {"Names": ["/kiln-sim-test-moonraker"], "Labels": {limits.LABEL: "kiln-sim-test"}},
     {"Names": ["/somebody-elses"], "Labels": {}},
@@ -111,12 +113,13 @@ class Limits(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_power_is_for_this_stack_only(self):
-        ours = ["kiln-sim-helix-kiln-480x272", "kiln-sim-moonraker"]
+        # Moonraker first on, last off: the camera is in its network
+        ours = ["kiln-sim-moonraker", "kiln-sim-camera", "kiln-sim-helix-kiln-480x272"]
         for on, verb in ((False, "kill"), (True, "start")):
             self.calls.clear()
             self.assertEqual(self.ask("POST", "/power", json.dumps({"on": on}))[0], 200)
-            self.assertEqual(sorted(p for p, _ in self.calls),
-                             ["/containers/%s/%s" % (n, verb) for n in ours])
+            self.assertEqual([p for p, _ in self.calls],
+                             ["/containers/%s/%s" % (n, verb) for n in (ours if on else ours[::-1])])
 
     def test_a_host(self):
         self.assertEqual(self.ask("POST", "/limits", '{"host": "pi"}')[0], 400)
@@ -127,6 +130,9 @@ class Limits(unittest.TestCase):
         self.assertAlmostEqual(moonraker["CpuQuota"] / moonraker["CpuPeriod"], 0.138, 3)
         self.assertEqual(moonraker["Memory"], (871 + 50) << 20)
         self.assertEqual(limits._state["host"], "t1")
+        # the camera's load isn't the printer's: no limits, no failure
+        self.assertNotIn("/containers/kiln-sim-camera/update", dict(self.calls))
+        self.assertEqual(self.ask("GET", "/limits")[1]["containers"]["kiln-sim-camera"]["role"], "camera")
 
     def test_a_time_zone_goes_to_the_screens(self):
         self.assertEqual(self.ask("POST", "/timezone", '{"tz": "../etc"}')[0], 400)
@@ -134,6 +140,61 @@ class Limits(unittest.TestCase):
             status, got = self.ask("POST", "/timezone", '{"tz": "America/Denver"}')
             self.assertEqual((status, got["restarted"]), (200, expected))
         self.put.assert_called_once()
+
+
+class Camera(unittest.TestCase):
+    JPEG = b"\xff\xd8 a picture"
+
+    def setUp(self):
+        self.register = mock.Mock()
+        for name, value in (("cam", camera.Camera()), ("register", self.register)):
+            p = mock.patch.object(camera, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), camera.Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def ask(self, method, path, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=10)
+        self.addCleanup(c.close)
+        c.request(method, path, body, headers)
+        r = c.getresponse()
+        return r.status, r.read()
+
+    def frame(self):
+        status, body = self.ask("POST", "/frame", self.JPEG)
+        self.assertEqual(status, 200)
+        return json.loads(body)
+
+    def test_the_page_hears_that_it_restarted(self):
+        self.assertIsNone(self.frame()["on"])
+        self.assertEqual(self.ask("GET", "/webcam/snapshot")[0], 502)
+        self.assertEqual(self.ask("POST", "/plug", '{"on": true}')[0], 200)
+        self.assertEqual(self.frame(), {"on": True, "watched": False})
+        self.assertEqual(self.ask("GET", "/webcam/snapshot"), (200, self.JPEG))
+        self.assertTrue(self.frame()["watched"])
+
+    def test_unplugged_there_is_no_picture(self):
+        self.ask("POST", "/plug", '{"on": true}')
+        self.frame()
+        self.ask("POST", "/plug", '{"on": false}')
+        self.assertIs(self.frame()["on"], False)
+        self.assertEqual(self.ask("GET", "/webcam/snapshot")[0], 502)
+
+    def test_what_it_refuses(self):
+        for body in ("", "{}", "[]", "1", "nonsense", '{"on": 1}', '{"on": "false"}'):
+            self.assertEqual(self.ask("POST", "/plug", body)[0], 400, body)
+        self.assertEqual(self.ask("POST", "/frame", b"GIF89a")[0], 400)
+        self.assertEqual(self.ask("POST", "/frame", None, **{"Content-Length": "-1"})[0], 411)
+        self.assertEqual(self.ask("POST", "/frame", None,
+                                  **{"Content-Length": str(camera.MAX_FRAME + 1)})[0], 413)
+        self.assertEqual(self.ask("POST", "/nothing", "")[0], 404)
+        for path, body in (("/plug", '{"on": true}'), ("/frame", self.JPEG)):
+            self.assertEqual(self.ask("POST", path, body, Origin="https://example.com")[0], 403)
+        self.assertIsNone(camera.cam.on)
+        self.register.assert_not_called()
 
 
 if bridge:

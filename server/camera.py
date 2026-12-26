@@ -8,10 +8,13 @@
 #
 # The picture is the page's: the Peripherals card's camera renders the
 # printer's chamber from the 3D view and POSTs each frame here (/frame,
-# a JPEG; the answer, {"watched": bool}, says whether anyone is looking:
-# a stream open or a snapshot in the last WATCH_S seconds, so the page
-# renders often only then). POST /plug {"on": true|false}: the camera plugged in or out;
-# Kiln's webcam "Chamber/Bed" enabled or disabled in Moonraker's list.
+# a JPEG up to MAX_FRAME; the answer, {"watched": bool, "on": bool|null}, says
+# whether anyone is looking: a stream open or a snapshot in the last WATCH_S
+# seconds, so the page renders often only then; and whether the camera is
+# plugged in, null when nobody has said since this started, so the page says
+# it again). POST /plug {"on": true|false}: the camera plugged in or out;
+# Kiln's webcam "Chamber/Bed" enabled or disabled in Moonraker's list. Only
+# the sim's page may POST (origins.py); anyone may watch, as on the printer.
 #
 #   GET /webcam/stream, /webcam/?action=stream     MJPEG (multipart)
 #   GET /webcam/snapshot, /webcam/snapshot.jpg,
@@ -22,11 +25,15 @@
 import json, os, threading, time, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import origins
+
 PORT = int(os.environ.get('CAMERA_PORT', '80'))
 MOONRAKER = os.environ.get('MOONRAKER', 'http://127.0.0.1:7125')
 NAME = 'Chamber/Bed'   # Kiln's name for camera 1
 BOUNDARY = 'kilnsimframe'
 WATCH_S = 10.  # a snapshot keeps the camera "watched" this long
+MAX_FRAME = 4 << 20    # bytes; the page's 640x480 frames are about 50 KB
+MAX_PLUG = 1024
 
 
 class Camera:
@@ -35,7 +42,7 @@ class Camera:
         self.frame = None   # the last JPEG
         self.at = 0.        # when it came
         self.count = 0
-        self.on = False     # plugged in
+        self.on = None      # plugged in (None: not told yet)
         self.streams = 0    # streams open
         self.asked = 0.     # the last snapshot asked for
 
@@ -59,6 +66,8 @@ def register(enabled):
             for w in json.load(r)['result']['webcams']:
                 if w.get('name') == NAME and w.get('uid'):
                     body['uid'] = w['uid']
+        if not enabled and 'uid' not in body:
+            return  # never had one
         req = urllib.request.Request(MOONRAKER + '/server/webcams/item', method='POST',
                                      data=json.dumps(body).encode(),
                                      headers={'Content-Type': 'application/json'})
@@ -97,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
         what = self._what()
         if what == '/state':
             return self._send(200, json.dumps({
-                'on': cam.on, 'frames': cam.count,
+                'on': bool(cam.on), 'frames': cam.count,
                 'age': round(time.time() - cam.at, 2) if cam.at else None,
                 'watched': cam.watched(), 'streams': cam.streams}).encode(),
                 'application/json')
@@ -137,32 +146,46 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         what = self._what()
-        size = int(self.headers.get('Content-Length') or 0)
-        data = self.rfile.read(size) if size else b''
+        if not origins.allowed(self.headers.get('Origin'), self.headers.get('Host')):
+            return self._refuse(403, b"not from the sim's page")
+        if what not in ('/frame', '/plug'):
+            return self._refuse(404, b'not found')
+        length = self.headers.get('Content-Length') or ''
+        if not (length.isascii() and length.isdigit()):
+            return self._refuse(411, b'Content-Length, please')
+        if int(length) > (MAX_FRAME if what == '/frame' else MAX_PLUG):
+            return self._refuse(413, b'too large')
+        data = self.rfile.read(int(length))
         if what == '/frame':
             if not data.startswith(b'\xff\xd8'):
                 return self._send(400, b'not a JPEG')
             with cam.cond:
-                cam.frame, cam.at = data, time.time()
-                cam.count += 1
-                cam.cond.notify_all()
-            return self._send(200, json.dumps({'watched': cam.watched()}).encode(),
-                              'application/json')
-        if what == '/plug':
-            try:
-                on = bool(json.loads(data or b'{}').get('on'))
-            except ValueError:
-                return self._send(400, b'JSON {"on": bool}')
+                if cam.on:
+                    cam.frame, cam.at = data, time.time()
+                    cam.count += 1
+                    cam.cond.notify_all()
+                answer = {'watched': cam.watched(), 'on': cam.on}
+            return self._send(200, json.dumps(answer).encode(), 'application/json')
+        try:
+            on = json.loads(data)['on']
+        except (ValueError, KeyError, TypeError):
+            on = None
+        if not isinstance(on, bool):
+            return self._send(400, b'JSON {"on": true or false}')
+        with cam.cond:
             changed = on != cam.on
-            with cam.cond:
-                cam.on = on
-                if not on:
-                    cam.frame = None
-                cam.cond.notify_all()
-            if changed:
-                threading.Thread(target=register, args=(on,), daemon=True).start()
-            return self._send(200, json.dumps({'on': on}).encode(), 'application/json')
-        return self._send(404, b'not found')
+            cam.on = on
+            if not on:
+                cam.frame = None
+            cam.cond.notify_all()
+        if changed:
+            threading.Thread(target=register, args=(on,), daemon=True).start()
+        return self._send(200, json.dumps({'on': on}).encode(), 'application/json')
+
+    def _refuse(self, code, why):
+        # the body stays unread, so the connection ends here
+        self.close_connection = True
+        self._send(code, why)
 
 
 if __name__ == '__main__':
