@@ -9,8 +9,13 @@
 #
 # GET  /limits        the host chosen, the hosts, each container's limits
 # POST /limits        {"host": "off" | "t1" | "v400"}: apply that host
+# POST /power         {"on": true | false}: start or kill the containers
+# POST /timezone      {"tz": "America/Denver"}: the screens' time zone
 # GET  /stats[?names=a,b] each container's CPU (% of one of this server's
 #                     cores, and of its limit) and memory (MB, and limit)
+#
+# Only the sim's own page may ask (origins.py), not another site open in a
+# browser on this machine.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
@@ -21,6 +26,8 @@ import re
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import origins
 
 SOCK = os.environ.get('DOCKER_SOCK', '/var/run/docker.sock')
 PORT = int(os.environ.get('LIMITS_PORT', '7128'))
@@ -290,7 +297,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _allowed(self):
+        if origins.allowed(self.headers.get('Origin'), self.headers.get('Host')):
+            return True
+        self._send(403, {'error': "not from the sim's page"})
+        return False
+
+    def _body(self):
+        '''The request's JSON object; None (answered 400) if it isn't one'''
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)))
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            self._send(400, {'error': 'a JSON object, please'})
+            return None
+        return body
+
     def do_GET(self):
+        if not self._allowed():
+            return
         try:
             if self.path.startswith('/limits'):
                 return self._send(200, {
@@ -307,6 +333,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(500, {'error': str(e)})
 
     def do_POST(self):
+        if not self._allowed():
+            return
         if self.path.startswith('/power'):
             return self._power()
         if self.path.startswith('/timezone'):
@@ -314,8 +342,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self.path.startswith('/limits'):
             return self._send(404, {'error': 'not found'})
         try:
-            n = int(self.headers.get('Content-Length') or 0)
-            host = json.loads(self.rfile.read(n) or b'{}').get('host')
+            body = self._body()
+            if body is None:
+                return
+            host = body.get('host')
             if host != 'off' and host not in HOSTS:
                 return self._send(400, {'error': 'host: off or one of %s' % ', '.join(HOSTS)})
             with _lock:
@@ -329,8 +359,12 @@ class Handler(BaseHTTPRequestHandler):
         host's containers, Moonraker and the screens, as a power cut takes
         the host down; on starts them (HelixScreen boots again)'''
         try:
-            n = int(self.headers.get('Content-Length') or 0)
-            on = bool(json.loads(self.rfile.read(n) or b'{}').get('on'))
+            body = self._body()
+            if body is None:
+                return
+            on = body.get('on')
+            if not isinstance(on, bool):
+                return self._send(400, {'error': 'on: true or false'})
             names = sorted(all_containers())
             for name in names:
                 docker('POST', '/containers/%s/%s' % (name, 'start' if on else 'kill'))
@@ -344,8 +378,10 @@ class Handler(BaseHTTPRequestHandler):
         HelixScreen whose zone changes gets it in its config volume and
         restarts (its entrypoint puts it in settings.json first)'''
         try:
-            n = int(self.headers.get('Content-Length') or 0)
-            tz = str(json.loads(self.rfile.read(n) or b'{}').get('tz') or '')
+            body = self._body()
+            if body is None:
+                return
+            tz = str(body.get('tz') or '')
             if not re.fullmatch(r'[A-Za-z_]+(/[A-Za-z0-9_+-]+)*', tz):
                 return self._send(400, {'error': 'tz: an IANA time zone'})
             changed = []

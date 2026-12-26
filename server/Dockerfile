@@ -13,8 +13,9 @@ RUN git clone --depth 1 --branch "$MOONRAKER_REF" \
         https://github.com/Arksine/moonraker /opt/moonraker && \
     pip install --no-cache-dir -r /opt/moonraker/scripts/moonraker-requirements.txt
 
-COPY bridge.py entrypoint.sh moonraker.conf /opt/kiln/
-RUN chmod 0755 /opt/kiln/entrypoint.sh
+COPY bridge.py origins.py entrypoint.sh moonraker.conf /opt/kiln/
+RUN chmod 0755 /opt/kiln/entrypoint.sh && \
+    useradd --uid 1000 --user-group --home-dir /data --no-create-home kiln
 
 EXPOSE 7125 7127
 ENTRYPOINT ["/opt/kiln/entrypoint.sh"]

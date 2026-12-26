@@ -24,6 +24,23 @@ containers kiln-sim-helix-*: HelixScreen (home server build) ── Moonraker,
 
 ## Run
 
+First the images of the `kiln` screens, which no registry has: build them
+once, from a Kiln OS checkout (about an hour on 4 cores):
+
+```
+server/helix-vendored.sh <Kiln OS tree>
+```
+
+or use stock HelixScreen for them, without Kiln's screens, by putting
+Preston's image in the environment (or an env file):
+
+```
+export KS_HELIX_KILN_FLSUN=ghcr.io/prestonbrown/helixscreen-homeserver:1.2.0-beta.1
+export KS_HELIX_KILN_C5=$KS_HELIX_KILN_FLSUN
+```
+
+Then start everything:
+
 ```
 docker compose -f server/docker-compose.yml up -d --build
 ```
@@ -40,11 +57,9 @@ The `kiln` screens run HelixScreen as Kiln OS builds it: the version
 kiln-os pins (`HELIXSCREEN_VERSION`, now 1.2.0-beta.1) with the patches
 its images apply (`buildroot/patches/shared/helixscreen`, and for the
 Creator 5 `creator5/helixscreen` after them), built with Kiln's options.
-`server/helix-vendored.sh <Kiln OS tree>` builds them once, as local
-images (`kiln-sim/helixscreen-homeserver:kiln-flsun`, `:kiln-c5`; about
-an hour on 4 cores); `KS_HELIX_KILN_FLSUN` and `KS_HELIX_KILN_C5` name
-other images (Preston's `ghcr.io/prestonbrown/helixscreen-homeserver:1.2.0-beta.1`
-is stock HelixScreen, without Kiln's screens).
+`server/helix-vendored.sh` builds them as local images
+(`kiln-sim/helixscreen-homeserver:kiln-flsun`, `:kiln-c5`);
+`KS_HELIX_KILN_FLSUN` and `KS_HELIX_KILN_C5` name other images.
 
 All of them are on the one Moonraker all the time. Idle, each takes about
 30 MB and under 1% of a core. The page's server passes
@@ -169,4 +184,21 @@ containers only (by compose project).
 
 ## Limits
 
-- Moonraker trusts every client: a simulator on the LAN.
+- Moonraker trusts every client on this machine and the private networks,
+  as a printer's does: keep its port off the internet.
+
+## Who may use it
+
+- Moonraker: clients on private addresses, and web pages on this machine or
+  the LAN (`moonraker.conf`). It runs as a user of its own, not root, and its
+  config is read-only: change `server/moonraker.conf` and start it again
+  with `--build`.
+- `limits.py` and the bridge: only the sim's own page (`origins.py`), so
+  another site open in the browser can't stop the containers or take the
+  printer.
+- The page's server (Vite) and these answer to an IP address, `localhost`,
+  a `.local` or `.lan` name. For another name set `KS_HOSTS` (comma-separated)
+  for both `docker compose` and `npm run dev`.
+
+`python3 -m unittest discover server` tests `limits.py`, `bridge.py` and
+`origins.py` (the bridge's need `tornado`).
