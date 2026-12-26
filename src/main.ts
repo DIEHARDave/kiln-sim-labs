@@ -33,6 +33,7 @@ import { Cards, ICONS, consoleCard } from './cards';
 import { testsCard } from './tests';
 import { loadPeripherals, peripheralsCard, peripheralsConfig, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
 import * as power from './power';
+import { store, stored } from './storage';
 import { getLimits, setHost, hostLoadCard } from './hostload';
 
 const SPEEDS = [1, 5, 20, 100];
@@ -201,8 +202,7 @@ const panel = new Panel(screenHost, transport, {
 
 // the bed cleared: the printer's lines, and the view's part
 document.getElementById('clear-bed')?.addEventListener('click', () => {
-  if (emu) emu.clearBed();
-  else printer.clearBed();
+  (delta ?? emu ?? printer).clearBed();
   scene.resetPart();
 });
 
@@ -246,7 +246,7 @@ const HELIX_VERSIONS = [
 ] as const;
 type HelixVersion = (typeof HELIX_VERSIONS)[number][0];
 let screenView: 'sim' | 'helix' = 'sim';
-let helixVersion: HelixVersion = localStorage.getItem('kiln-sim.helixVersion') === 'dev' ? 'dev' : 'kiln';
+let helixVersion: HelixVersion = stored('kiln-sim.helixVersion') === 'dev' ? 'dev' : 'kiln';
 let panelSize = { w: 800, h: 480 };
 let helixFrame: HTMLIFrameElement | null = null;
 const screenNote = document.querySelector('.screen-note') as HTMLElement;
@@ -289,7 +289,7 @@ const screenSeg = (() => {
   const seg = segment([['sim', 'Sim screen'], ['helix', 'HelixScreen']] as const,
     () => screenView, (v) => {
       screenView = v as 'sim' | 'helix';
-      localStorage.setItem('kiln-sim.screen', v);
+      store('kiln-sim.screen', v);
       showScreen();
       layout();
     }, 'Screen');
@@ -438,7 +438,7 @@ const kilnBuild: KilnBuild = (() => {
   {
     const row = settingRow('HelixScreen', segment(HELIX_VERSIONS, () => helixVersion, (v) => {
       helixVersion = v as HelixVersion;
-      localStorage.setItem('kiln-sim.helixVersion', v);
+      store('kiln-sim.helixVersion', v);
       showScreen();
       layout();
     }, 'HelixScreen version'), 'Every version runs all the time: switching changes only what the screen shows');
@@ -449,7 +449,7 @@ const kilnBuild: KilnBuild = (() => {
       serverMode = true;
       row.hidden = false;
       screenSeg.hidden = false;
-      screenView = localStorage.getItem('kiln-sim.screen') === 'sim' ? 'sim' : 'helix';
+      screenView = stored('kiln-sim.screen') === 'sim' ? 'sim' : 'helix';
       paceListeners.forEach((f) => f());
       showScreen();
       layout();
@@ -524,13 +524,13 @@ const HOST_NAMES: Record<string, string> = { t1: 'T1 host', v400: 'V400 host' };
 // speed, no limits. Kept per printer
 const ownHost: string | null = ({ flsunt1: 't1', flsunv400: 'v400' } as Record<string, string>)[profile.id] ?? null;
 const hostKey = `kiln-sim.host.${profile.id}`;
-let printerHost = ownHost && localStorage.getItem(hostKey) === 'on' ? ownHost : 'off';
+let printerHost = ownHost && stored(hostKey) === 'on' ? ownHost : 'off';
 let limitsOn = false;
 let klippyLoad: { here: number; host: number; at: number } | null = null;
 const chargeHost = () => (printerHost === 'off' ? null : printerHost);
 function pickHost(v: string): void {
   printerHost = v === 'on' && ownHost ? ownHost : 'off';
-  localStorage.setItem(hostKey, printerHost === 'off' ? 'off' : 'on');
+  store(hostKey, printerHost === 'off' ? 'off' : 'on');
   session?.setHost(chargeHost());
   ksession?.setHost(chargeHost());
   if (limitsOn) setHost(printerHost).catch((e) => panel.notify(`Couldn't limit the containers: ${e}`));
@@ -598,9 +598,11 @@ async function pullThePlug(): Promise<void> {
   if (!s) throw new Error('the printer is still starting: nothing to unplug yet');
   (document.getElementById('power') as HTMLButtonElement).disabled = true;
   const files = await s.powerOff();
-  await power.pullPlug(powerKey, files);
-  // with server/, its host goes down too: Moonraker and the screens
-  if (serverMode) await hostPower(false);
+  const off = await power.pullPlug(powerKey, files);
+  // with server/, its host goes down too: Moonraker and the screens (not
+  // when the browser can't remember the plug is out: the page would come
+  // back on without them)
+  if (off && serverMode) await hostPower(false);
   location.reload();
 }
 async function plugBackIn(): Promise<void> {
@@ -979,7 +981,7 @@ if (klipperEngine && emu && klippy && !reloading && !powerOff) {
                                 ['calibration_cube_20mm.gcode', calibrationCube(cx, cy, 20, 20)]] as const)
       void klippy.call('server.files.upload', { filename: name, text });
   })();
-} else if (wantKlipper) {
+} else if (wantKlipper && !klipperEngine) {
   // no JSPI here: the simulated printer, and why
   panel.notify("This browser can't run Kiln OS's Klipper and HelixScreen (they need WebAssembly JSPI: Chrome 137 or later, Edge). Showing the simulated printer.");
 }

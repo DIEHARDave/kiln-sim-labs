@@ -4,6 +4,7 @@
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
+import { loadFirmware } from './firmware';
 import { KilnBoard, LOCKSTEP } from './kilnboard.js';
 import type { FromWorker, Peripherals, ToWorker, VdsView } from './klippy.worker';
 import type { Status } from '../sim/moonraker';
@@ -73,7 +74,7 @@ export async function startSession(o: SessionOptions): Promise<Session> {
   const specs = [{ machine: o.machine ?? 'kiln-c5-mainboard', image: o.image, path: '/dev/kiln' }, ...(o.boards ?? [])];
   const all: { board: KilnBoard; path: string }[] = [];
   for (const spec of specs) {
-    const firmware = new Uint8Array(await (await fetch(spec.image)).arrayBuffer());
+    const firmware = await loadFirmware(spec.image);
     const bd: KilnBoard = await KilnBoard.boot({
       factory, firmware, flags: LOCKSTEP, machine: spec.machine,
       instantiate: (imports: WebAssembly.Imports) =>
