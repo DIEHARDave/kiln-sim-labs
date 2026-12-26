@@ -455,6 +455,16 @@ shift=0,align=off,sleep=on` on a pty, and klippy on the main board's
 clock (`KILN_VCLOCK=<main board's file>`); the X switch has no host
 there (home X in the page, or `SET_KINEMATIC_POSITION`).
 
+### The Sovol M1D, on the server
+
+The M1D (`?engine=emulated&printer=m1d`) has seven boards on a CAN bus,
+`qemu/hw/arm/kiln_m1d.c`: two STM32F407 and five STM32F103, more than a tab
+runs in real time. So its boards run natively on the page's server, in
+lockstep with Sovol's own klippy under CPython (`py/native/`), and the page
+follows that printer's Moonraker. It needs a backup of an M1D: none of
+Sovol's files are here. `server/native/README.md` has the setup and what is
+modeled.
+
 ### Firmware images
 
 The images the boards boot aren't in this repository; `public/fw/` is

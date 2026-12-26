@@ -22,6 +22,7 @@ export type PrintState = 'standby' | 'printing' | 'paused' | 'complete' | 'cance
 export interface Deposit {
   from: [number, number, number];
   to: [number, number, number];
+  tool?: number; // the tool that laid it, on a printer with several
   move: Move;
 }
 
