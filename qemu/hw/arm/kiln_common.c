@@ -14,9 +14,12 @@
 #include "chardev/char.h"
 #include "target/arm/cpu.h"
 #include "system/runstate.h"
+#include "system/reset.h"
 #include <sys/mman.h>
 #ifdef __linux__
 #include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <linux/futex.h>
 #endif
 #include "kiln_common.h"
 
@@ -31,7 +34,61 @@ EMSCRIPTEN_KEEPALIVE void *kiln_bridge(void)
 KilnBridge *kiln_kb = &kiln_bridge_mem;
 #else
 KilnBridge *kiln_kb;
+
+/*
+ * Natively, the same page in a file (KILN_BRIDGE=<file>), shared with a
+ * host process on this machine (py/native/: klippy in lockstep with the
+ * boards, as the page runs it). The host makes the file, sizes it and
+ * sets the flags before starting the board; the board marks it as its own.
+ */
+static void kiln_bridge_map(void)
+{
+    const char *path = getenv("KILN_BRIDGE");
+    if (!path || kiln_kb) {
+        return;
+    }
+    int fd = open(path, O_RDWR | O_CREAT, 0644);
+    if (fd < 0 || ftruncate(fd, sizeof(KilnBridge)) < 0) {
+        error_report("kiln: KILN_BRIDGE %s: %s", path, strerror(errno));
+        exit(1);
+    }
+    void *p = mmap(NULL, sizeof(KilnBridge), PROT_READ | PROT_WRITE,
+                   MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) {
+        error_report("kiln: KILN_BRIDGE mmap failed");
+        exit(1);
+    }
+    kiln_kb = p;
+    kiln_kb->version = 2;
+    qatomic_store_release(&kiln_kb->magic, 0x4e4c494b);
+}
 #endif
+
+/*
+ * Waiting on and waking a lockstep word: across processes natively (a
+ * shared futex on the KILN_BRIDGE page), a futex in wasm memory in a page
+ */
+static void kb_wait(uint32_t *word, uint32_t seen, int ms)
+{
+#ifdef __EMSCRIPTEN__
+    emscripten_futex_wait(word, seen, ms);
+#elif defined(__linux__)
+    struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+    syscall(SYS_futex, word, FUTEX_WAIT, seen, &ts, NULL, 0);
+#else
+    g_usleep(50);
+#endif
+}
+
+static void kb_wake(uint32_t *word)
+{
+#ifdef __EMSCRIPTEN__
+    emscripten_futex_wake(word, INT_MAX);
+#elif defined(__linux__)
+    syscall(SYS_futex, word, FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
+#endif
+}
 
 /****************************************************************
  * The host channel: events out, inputs in
@@ -65,6 +122,40 @@ void kiln_event(uint8_t type, uint8_t unit, uint16_t index, uint32_t value)
     qemu_chr_fe_write_all(&kiln_chr, (const uint8_t *)&r, sizeof(r));
 }
 
+/*
+ * The board's supply (IN_RESET unit 1, value 0 off / 1 on): off resets the
+ * board and holds it there until the supply comes back, which boots it
+ * afresh. Held, the core runs no firmware: it sits in an idle loop the
+ * machine provides ("cpsie i; wfi; cpsid i; b", the idiom
+ * helper_kiln_idle knows), its peripherals in their reset state. (Not a
+ * halted core: lockstep parks at the core's idle points, so a board that
+ * never runs would hold klippy up.) kiln_power_register()
+ * puts the hold after the core's own reset; a machine without it only
+ * resets.
+ */
+static bool kiln_supply = true;
+static uint32_t kiln_off_loop;
+
+static void kiln_power_apply(void *opaque)
+{
+    if (!kiln_supply && first_cpu) {
+        CPUARMState *env = &ARM_CPU(first_cpu)->env;
+        env->regs[15] = kiln_off_loop & ~1u;
+        env->thumb = 1;
+    }
+}
+
+void kiln_power_register(uint32_t off_loop)
+{
+    kiln_off_loop = off_loop;
+    qemu_register_reset(kiln_power_apply, NULL);
+}
+
+bool kiln_powered(void)
+{
+    return kiln_supply;
+}
+
 /* A host input record: a pin's level, or an analog input's level */
 static void kiln_apply_input(const KilnRecord *r)
 {
@@ -72,6 +163,16 @@ static void kiln_apply_input(const KilnRecord *r)
         hooks->level(r->unit, le16_to_cpu(r->index), le32_to_cpu(r->value));
     } else if (r->type == 0x82 && le16_to_cpu(r->index) < 16 && hooks && hooks->analog) {
         hooks->analog(r->unit, le16_to_cpu(r->index), le32_to_cpu(r->value));
+    } else if (r->type == IN_VALUE && hooks && hooks->value) {
+        hooks->value(r->unit, le16_to_cpu(r->index), le32_to_cpu(r->value));
+    } else if (r->type == IN_RESET && r->unit == 1) {
+        /* the board's supply switched */
+        bool on = le32_to_cpu(r->value) != 0;
+        if (on != kiln_supply) {
+            kiln_supply = on;
+            qemu_log("kiln: supply %s\n", on ? "on" : "off");
+            qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_UI);
+        }
     } else if (r->type == IN_RESET) {
         /* the board's reset line, as a brown-out or a reset button */
         qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_UI);
@@ -139,6 +240,22 @@ bool kiln_serial_tx(uint8_t ch)
     }
     lockstep_tx();
     return true;
+}
+
+/* Up to max of the page's bytes at once (a USB link takes a packet's worth) */
+int kiln_serial_rx_take(uint8_t *buf, int max)
+{
+    int n = 0;
+    if (!KB) {
+        return 0;
+    }
+    uint32_t tail = qatomic_read(&KB->rx_tail);
+    uint32_t head = qatomic_load_acquire(&KB->rx_head);
+    while (n < max && tail != head) {
+        buf[n++] = KB->rx[tail++ % KB_RX_SIZE];
+    }
+    qatomic_store_release(&KB->rx_tail, tail);
+    return n;
 }
 
 /* The page's bytes in (browser): one at a time, as the receiver takes them */
@@ -302,15 +419,9 @@ static void lockstep_park(int64_t now)
     qatomic_and(&KB->flags, ~KB_ATTENTION);
     KB->park_virt_ns = now;
     qatomic_store_release(&KB->park_seq, KB->park_seq + 1);
-#ifdef __EMSCRIPTEN__
-    emscripten_futex_wake(&KB->park_seq, INT_MAX);
-#endif
+    kb_wake(&KB->park_seq);
     while (qatomic_load_acquire(&KB->run_seq) == seen && lockstep_on()) {
-#ifdef __EMSCRIPTEN__
-        emscripten_futex_wait(&KB->run_seq, seen, 100);
-#else
-        g_usleep(50);
-#endif
+        kb_wait(&KB->run_seq, seen, 100);
     }
     lockstep_attn_at = INT64_MAX;
     lockstep_arm();
@@ -453,6 +564,9 @@ static void profile_cb(void *opaque)
 void kiln_common_init(const KilnHostHooks *h)
 {
     hooks = h;
+#ifndef __EMSCRIPTEN__
+    kiln_bridge_map();
+#endif
     Chardev *kchr = qemu_chr_find("kiln");
     if (kchr) {
         qemu_chr_fe_init(&kiln_chr, kchr, &error_fatal);
