@@ -1,4 +1,4 @@
-# limits.py, camera.py, bridge.py and origins.py: who may use them, and what they take
+# limits.py, camera.py, bridge.py, origins.py and the M1D's control port: who may use them, and what they take
 #   python3 -m unittest discover server
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
@@ -62,6 +62,36 @@ CONTAINERS = [
     {"Names": ["/kiln-sim-test-moonraker"], "Labels": {limits.LABEL: "kiln-sim-test"}},
     {"Names": ["/somebody-elses"], "Labels": {}},
 ]
+
+
+class M1dControls(unittest.TestCase):
+    """The control port of a printer on the server (py/native/kiln_native.py)"""
+
+    def setUp(self):
+        sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "py", "native"))
+        import kiln_native
+        self.world = mock.Mock()
+        self.world.state.return_value = {"head": None}
+        self.httpd = kiln_native._control_server(0, self.world)
+        self.addCleanup(self.httpd.server_close)
+        self.addCleanup(self.httpd.shutdown)
+
+    def post(self, body, origin=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port)
+        self.addCleanup(c.close)
+        c.request("POST", "/peripherals", body, {"Origin": origin} if origin else {})
+        return c.getresponse().status
+
+    def test_only_the_page_may_change_it(self):
+        self.assertEqual(self.post('{"lane": 1, "in": false}', "https://example.com"), 403)
+        self.world.set.assert_not_called()
+        page = "http://127.0.0.1:%d" % self.httpd.server_port
+        self.assertEqual(self.post('{"lane": 1, "in": false}', page), 200)
+        self.assertEqual(self.post('{"lane": 1, "in": true}'), 200)
+        self.assertEqual(self.world.set.call_count, 2)
+
+    def test_not_json(self):
+        self.assertEqual(self.post("lane 1"), 400)
 
 
 class Limits(unittest.TestCase):
