@@ -66,7 +66,9 @@ export interface Session {
   plugIfs(on: boolean): void;
   /** ... powered or not */
   setIfsPower(on: boolean): void;
-  /** ... a spool in or out of a channel (1-4) */
+  /** ... something wrong with it (src/emu/ad5xifs.js IFS_FAULTS, '' none) */
+  setIfsFault(fault: string): void;
+  /** ... a spool into a channel (1-4), or run out there */
   setIfsSpool(lane: number, on: boolean): void;
   /** Pull the plug: the disk as it is (the session is dead after) */
   powerOff(): Promise<DiskFiles>;
@@ -132,6 +134,7 @@ export async function startSession(o: SessionOptions): Promise<Session> {
     setVdsRate: (rate) => send({ kind: 'vds-rate', rate }),
     plugIfs: (on) => send({ kind: 'ifs-plug', on }),
     setIfsPower: (on) => send({ kind: 'ifs-power', on }),
+    setIfsFault: (fault) => send({ kind: 'ifs-fault', fault }),
     setIfsSpool: (lane, on) => send({ kind: 'ifs-spool', lane, on }),
     powerOff: () => new Promise((resolve) => {
       onDisk = (files) => { worker.terminate(); resolve(files); };

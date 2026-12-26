@@ -95,8 +95,8 @@ never.
   - a USB camera (the deltas, with `server/`): the chamber from the 3D
     view, served as Kiln serves a camera (`server/camera.py`) and listed in
     Moonraker's webcams, so HelixScreen and slicers show it;
-  - the AD5X's IFS (`src/emu/ad5xifs.js`): its cable, its power and its
-    four spools;
+  - the AD5X's IFS (`src/emu/ad5xifs.js`): its cable, its power, its four
+    spools (in, or run out) and its faults;
   - the deltas' level switch, plugged in or not (Kiln OS's config).
 
   Adding a reader or a dryer restarts the printer; plugging it in and out,
@@ -414,9 +414,11 @@ behind its 24 V switch and steps the extruder. What crosses between them
 is `src/emu/ad5xworld.js`: the X switch is on the toolhead board, set
 from the head's place on the main board. It also answers for the weighing
 board on its host UART (tare, read: the nozzle's push on the bed), and is
-the cutter, the lever at the frame's front left: the head pushes it in
-from x 1 to its bottom at x -2, and its Hall sensor (eboard PA2) follows.
-KILN_CUT_CALIBRATE finds that bottom.
+the cutter, the lever at the frame's front left: the head touches it at
+x 12 and has it fully in at x -1.3, and its Hall sensor (eboard PA2) rises
+from 0.50 to 1.0, most of it at the end, as measured on one printer
+(kilnos-labs/kiln-os#120). KILN_CUT_CALIBRATE starts at x 4, where that
+lever is well touched, so it refuses here as it did there (v1.3.0).
 
 Klippy runs Kiln OS's AD5X config (`py/kiln_ad5x_config.py`), from the
 Kiln OS release tree the Creator 5's comes from; there is no
@@ -428,10 +430,25 @@ with a strand that feeds and pulls move. One fed to the head reads on the
 head's filament sensor (the toolhead board's ADC on PA3), and the extruder
 carries it in its gears. At the bottom of the cutter's lever the blade
 cuts it 25 mm past the sensor, so the IFS's stock 60 mm pull clears it.
-The Peripherals card has the IFS's cable, its power and its four spools.
+The Peripherals card has the IFS's cable, its power, its four spools and
+its faults. A spool that runs out empties its channel at once; the strand's
+end follows the extruder through the tube, and the head's sensor clears when
+it has passed. A channel can jam (the IFS stalls, state 127), and the IFS
+can fail to home (state 126). With the cable out its port stays, silent.
 Kiln OS's own firmware for the IFS (`ifs.py`'s MCU mode) isn't emulated.
 The 3D view draws the printer from photos of it (`src/view/ad5x.ts`); a
 spool shows where its channel holds one.
+
+Without the browser, on a Kiln OS tree (a check before a release):
+
+```sh
+KILN=<Kiln OS tree> node --experimental-wasm-jspi spike/lockstep_ad5x.mjs public/qemu/qemu-system-arm.js public/fw
+```
+
+It homes, heats, loads, changes and unloads filament, and exits with 1 if a
+step goes wrong. `STEPS` is a list of its own: G-code, spools that run out,
+IFS faults, waits (the script's head has them all). It needs `public/` as
+`py/stage.sh` makes it, and Node 24 or later.
 
 Natively: run each board with `KILN_VCLOCK=<file> -icount
 shift=0,align=off,sleep=on` on a pty, and klippy on the main board's

@@ -876,6 +876,7 @@ if (periph) {
     setVdsRate: (rate) => session?.setVdsRate(rate),
     plugIfs: (on) => session?.plugIfs(on),
     setIfsPower: (on) => session?.setIfsPower(on),
+    setIfsFault: (fault) => session?.setIfsFault(fault),
     setIfsSpool: (lane, on) => session?.setIfsSpool(lane, on),
     server: serverReady,
   });

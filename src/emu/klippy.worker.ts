@@ -9,8 +9,8 @@
 import { KilnBoard } from './kilnboard.js';
 import { setupKlippyHost } from './klippyhost.js';
 import { C5World } from './world.js';
-import { Ad5xWorld, addAd5xWeight } from './ad5xworld.js';
-import { addAd5xIfs } from './ad5xifs.js';
+import { addAd5x } from './ad5xworld.js';
+import type { addAd5xIfs } from './ad5xifs.js';
 import { readDisk, writeDisk, type DiskFiles } from './disk';
 import { addPn532 } from './pn532.js';
 import { addVds } from './vds.js';
@@ -22,8 +22,8 @@ type TagImage = { uid: number[]; memory: Uint8Array };
 // grams on it), plugged in or not, a tag on it; a USB camera; a VDS dryer;
 // the AD5X's IFS: its cable, its power, its spools (bit n: channel n+1)
 export type VdsSetup = { path: string; socket: boolean; plugged: boolean; roomRh: number; rate: number; faults: string[] };
-export type IfsSetup = { path: string; plugged: boolean; powered: boolean; spools: number };
-export type IfsLane = { lane: number; present: boolean; loaded: boolean; tip: number; state: number; chan: number };
+export type IfsSetup = { path: string; plugged: boolean; powered: boolean; spools: number; fault: string };
+export type IfsLane = { lane: number; present: boolean; loaded: boolean; ranOut: boolean; tip: number; state: number; chan: number };
 export type Peripherals = { cfg: string; reader?: { path: string; plugged: boolean; tag: TagImage | null; bridge?: boolean; weight?: number }; camera?: boolean; vds?: VdsSetup; ifs?: IfsSetup };
 
 export type ToWorker =
@@ -48,9 +48,11 @@ export type ToWorker =
   | { kind: 'vds-fault'; chamber: number; fault: string }
   | { kind: 'vds-room'; rh: number }
   | { kind: 'vds-rate'; rate: number }
-  // the AD5X's IFS: its cable in or out, its power, a channel's spool
+  // the AD5X's IFS: its cable in or out, its power, what is wrong with it,
+  // a channel's spool
   | { kind: 'ifs-plug'; on: boolean }
   | { kind: 'ifs-power'; on: boolean }
+  | { kind: 'ifs-fault'; fault: string }
   | { kind: 'ifs-spool'; lane: number; on: boolean };
 
 export type FromWorker =
@@ -176,22 +178,10 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   // the AD5X: its X switch and cutter on the toolhead board, its bed
   // weighing board
   const ad5xEboard = boards.find((x) => x.path === '/dev/kiln-ad5x-eboard')?.board;
-  const ad5x = ad5xEboard ? new Ad5xWorld({ main: b, eboard: ad5xEboard }) : undefined;
-  if (ad5x) addAd5xWeight(py.FS, '/dev/ad5x-weight', 43, () => ad5x.load());
-  const is = m.peripherals?.ifs;
-  if (is && ad5x && ad5xEboard) {
-    // a strand at the head's filament sensor reads below 0.30 of full
-    // scale on the toolhead board's PA3 (ifs.cfg), none mid-scale
-    const head = (present: boolean) => ad5xEboard.setAnalog(0, 3, present ? 13107 : 32768);
-    const unit = addAd5xIfs(py.FS, is.path, 44, { loaded: is.spools, clock: () => b.parkTime() / 1e9, onHead: head });
-    head(false);
-    unit.setPower(is.powered);
-    unit.plug(is.plugged);
-    ad5x.onCut = () => unit.cut(); // the cutter's blade through its strand
-    ad5x.onExtrude = (mm) => unit.extrude(mm); // the strand in the extruder's gears
-    ifs = unit;
-    setInterval(() => post({ kind: 'ifs', lanes: unit.lanes(), head: unit.head }), 500);
-  }
+  const ad5xAll = ad5xEboard ? addAd5x(py.FS, { main: b, eboard: ad5xEboard, ifs: m.peripherals?.ifs }) : undefined;
+  const ad5x = ad5xAll?.world;
+  const unit = ifs = ad5xAll?.ifs ?? null;
+  if (unit) setInterval(() => post({ kind: 'ifs', lanes: unit.lanes(), head: unit.head }), 500);
   if (world) {
     setInterval(() => post({ kind: 'world', events: world.takeEboardEvents(), tool: world.heldTool(),
                              log: world.log.splice(0) }), 50);
@@ -335,6 +325,8 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     ifs?.plug(m.on);
   } else if (m.kind === 'ifs-power') {
     ifs?.setPower(m.on);
+  } else if (m.kind === 'ifs-fault') {
+    ifs?.setFault(m.fault);
   } else if (m.kind === 'ifs-spool') {
     ifs?.setSpool(m.lane, m.on);
   } else if (m.kind === 'camera') {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addAd5xIfs } from '../src/emu/ad5xifs.js';
 import { Ad5xWorld, addAd5xWeight } from '../src/emu/ad5xworld.js';
+import { SPOOLS } from '../src/view/ad5x';
 import { ifsSetup, loadPeripherals } from '../src/peripherals';
 
 // Pyodide's FS, as much of it as the devices use
@@ -98,22 +99,85 @@ describe('the AD5X\'s IFS (ad5xifs.js)', () => {
     expect(unit.lanes().map((l) => l.loaded)).toEqual([false, false, true, false]);
   });
 
-  it('off, it is silent; its cable out, the port is gone and an open one fails', () => {
+  it('off or with its cable out it is silent; the printer\'s port stays', () => {
     const { fs, unit, ops, send } = ifs();
-    unit.setPower(false);
-    expect(send('F13')).toBe('');
-    unit.setPower(true);
-    unit.plug(false);
-    expect(fs.nodes.has(IFS)).toBe(false);
-    expect(() => send('F13')).toThrow('errno 29'); // EIO
-    expect(ops.poll() & 8).toBe(8); // POLLERR
-    unit.plug(true);
-    expect(send('F19')).toMatch(/^F19 ok/);
+    for (const set of [unit.setPower, unit.plug]) {
+      set(false);
+      expect(send('F13')).toBe('');
+      expect(fs.nodes.has(IFS)).toBe(true);
+      expect(ops.poll()).toBe(4); // POLLOUT: nothing to read, no error
+      set(true);
+      expect(send('F19')).toMatch(/^F19 ok/);
+    }
+  });
+
+  it('a spool runs out at its channel first, at the head once the strand\'s end has passed', () => {
+    const { send, unit, t, heads } = ifs();
+    send('F10 C1 L1000 S1200');
+    t.now += 36;
+    unit.refresh();
+    send('F112');
+    unit.setSpool(1, false);
+    unit.refresh();
+    expect(send('F13')).toMatch(/silk_state: 4 /);
+    expect(unit.head).toBe(true);
+    expect(unit.lanes()[0]).toMatchObject({ loaded: false, ranOut: true });
+    for (let mm = 0; mm < 720; mm += 5) unit.extrude(5);
+    expect(unit.head).toBe(true); // 10 mm to go
+    unit.extrude(15);
+    expect(unit.head).toBe(false);
+    expect(heads).toEqual([true, false]);
+    unit.extrude(40); // out of the extruder's gears
+    expect(unit.lanes()[0].ranOut).toBe(false);
+  });
+
+  it('a new spool pushes what is left of the last one to the head', () => {
+    const { send, unit, t } = ifs();
+    send('F10 C1 L500 S1200');
+    t.now += 26;
+    unit.refresh();
+    unit.setSpool(1, false);
+    unit.setSpool(1, true); // the rest: 0 to 500 mm
+    send('F10 C1 L1000 S1200');
+    t.now += 9;
+    unit.refresh();
+    expect(unit.head).toBe(false);
+    t.now += 2; // 220 mm on
+    unit.refresh();
+    expect(unit.head).toBe(true);
+  });
+
+  it('a channel that jams stalls, until F15 and the jam is gone', () => {
+    const { send, unit, t } = ifs();
+    unit.setFault('jam1');
+    expect(send('F10 C1 L1000 S1200')).toMatch(/feeding/);
+    t.now += 1;
+    expect(send('F13')).toMatch(/FFS_state: 127 .* stall_state: 1 /);
+    expect(send('F112')).toBe('F112 ok. error.');
+    expect(send('F10 C1 L1000 S1200')).toBe('F10 ok. FFS not ready.');
+    unit.setFault('');
+    expect(send('F13')).toMatch(/FFS_state: 127 /); // latched
+    send('F15');
+    expect(send('F13')).toMatch(/FFS_state: 5 .* stall_state: 0 /);
+    send('F10 C3 L100 S1200');
+    t.now += 1;
+    expect(send('F13')).toMatch(/FFS_state: 32 /); // the others feed
+  });
+
+  it('an IFS that can\'t home stays at it', () => {
+    const { send, unit, t } = ifs();
+    unit.setFault('home');
+    send('F24 C2');
+    t.now += 60;
+    expect(send('F13')).toMatch(/FFS_state: 126 /);
+    unit.setFault('');
+    t.now += 1;
+    expect(send('F13')).toMatch(/FFS_state: 5 /);
   });
 
   it('is part of the AD5X only', () => {
     const s = loadPeripherals('ad5x');
-    expect(ifsSetup(s, 'ad5x')).toEqual({ path: IFS, plugged: true, powered: true, spools: 0b0111 });
+    expect(ifsSetup(s, 'ad5x')).toEqual({ path: IFS, plugged: true, powered: true, spools: 0b0111, fault: '' });
     expect(ifsSetup(s, 'flsunt1')).toBeUndefined();
   });
 });
@@ -141,18 +205,23 @@ describe('between the AD5X\'s boards (ad5xworld.js)', () => {
     expect(pins.get('0.15')).toBe(0);
   });
 
-  it('the cutter\'s lever goes in from x 1 in front, and cuts once at its bottom', () => {
+  it('the cutter\'s lever goes in from x 12 in front, its reading up, and cuts once at its bottom', () => {
     const { w, go, analog } = world();
+    const read = () => analog.get('0.2')! / 65535;
     let cuts = 0;
     w.onCut = () => { cuts++; };
     go(-2, 50); // not in front: past the lever
-    expect(analog.get('0.2')).toBe(32768);
-    go(-0.5, -7);
-    expect(analog.get('0.2')).toBeLessThan(32768);
+    expect(read()).toBeCloseTo(0.5, 3);
+    go(12, -7);
+    expect(read()).toBeCloseTo(0.5, 3);
+    go(4, -7); // as read on a printer (kiln-os#120)
+    expect(read()).toBeCloseTo(0.55, 2);
+    go(-1, -7);
+    expect(read()).toBeLessThan(1);
     expect(cuts).toBe(0);
-    go(-2, -7);
-    go(-2.4, -7);
-    expect(analog.get('0.2')).toBe(13107);
+    go(-1.4, -7);
+    go(-2.5, -7);
+    expect(read()).toBe(1);
     expect(cuts).toBe(1);
   });
 
@@ -181,4 +250,12 @@ describe('between the AD5X\'s boards (ad5xworld.js)', () => {
     go(110, 110, -0.1);
     expect(send('H7').split(' ')[4]).toBe('200');
   });
+});
+
+it('the 3D view hangs the spools as the printer does: 1 and 2 in front, 1 and 3 on top (view/ad5x.ts)', () => {
+  const [s1, s2, s3, s4] = SPOOLS;
+  expect([s1.Y, s3.Y]).toEqual([s2.Y, s4.Y]);
+  expect(s1.Y).toBeLessThan(s3.Y); // y 0 is the front
+  expect([s1.H, s2.H]).toEqual([s3.H, s4.H]);
+  expect(s1.H).toBeGreaterThan(s2.H);
 });
