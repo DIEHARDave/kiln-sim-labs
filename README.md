@@ -258,6 +258,7 @@ The image is the `klipper.bin` that Kiln OS flashes
 make OUT=<out>/ menuconfig   # in a Klipper tree: STM32F103, 28KiB bootloader, 8 MHz crystal, USART3 PB11/PB10, 250000 baud
 make OUT=<out>/
 qemu/flsun_t1_image.sh <out>/klipper.bin t1-flash.bin
+cp t1-flash.bin public/fw/      # for the page
 KILN_VCLOCK=/tmp/t1.vclock ICOUNT=shift=0,align=off,sleep=on qemu/run_flsun_t1.sh t1-flash.bin
 ```
 
@@ -291,8 +292,10 @@ anything moves, the positions are logged with the effector's position.
 The carriages' heights and the filament moved (mm) go to the bridge's
 `motor_angle[0-3]`. The step and SPI pins send no level events.
 
-`py/config/t1-stage-b.cfg` is the stock printer: its pins, its four
-TMC5160s and the factory calibration. In lockstep (Node, klippy in
+`py/config/t1-stage-b.cfg` is the stock printer, from the printer.cfg of
+FLSun's firmware 1.0.9.8: its pins, its four TMC5160s, its limits (1000
+mm/s, 30000 mm/s2), PID, fan and probe values, and the factory
+calibration. In lockstep (Node, klippy in
 Pyodide):
 
 ```sh
@@ -303,7 +306,8 @@ klippy sets the drivers (32 microsteps on the towers, 16 on the extruder,
 DEDGE on), clears their reset flags at the first enable, and G28 homes in
 two touches to X0 Y0 Z332. PROBE at the center and at X60 Y40 reports
 contact at z -0.014 and -0.010, within one tower step of the bed.
-G1 E10 moves the filament 10 mm, and DUMP_TMC reads the driver back.
+With the hotend hot (M109), G1 E10 moves the filament 10 mm, and
+DUMP_TMC reads the driver back.
 Natively (`KILN_VCLOCK`), the drivers' first enable, a burst of
 synchronous SPI round trips, stalls klippy long enough to starve the
 homing move ("Timer too close"); enabling the steppers before G28 avoids
@@ -341,7 +345,9 @@ samples it, half a bit off its bit clock. The registers are the
 TMC5160's model with the TMC2209's power-on values (TOFF 3), IOIN version
 0x21, and 8 microsteps from the MS pins until GCONF's mstep_reg_select.
 
-`py/config/v400-stage-b.cfg` is the stock V400 with FLSun's PID values.
+`py/config/v400-stage-b.cfg` is the stock V400, from FLSun's printer.cfg
+"Vol:1.4" of 2023-06-21 (600 mm/s, 10000 mm/s2; FLSun's older
+"Pad-Vol:1.2" has 400 and 8000), with the nominal calibration.
 Natively and in lockstep (`MACHINE=kiln-flsun-v400 spike/lockstep_t1.mjs`,
 which then uses that config), klippy sets the drivers over UART (16
 microsteps, DEDGE on) with no retries, G28 homes to X0 Y0 Z417, PROBE
@@ -366,12 +372,23 @@ Its **Printer host** setting puts Moonraker and HelixScreen under the CPU
 and memory of the T1's or the V400's host (measured on them), and the
 **Host load** card shows their load against it (`server/README.md`).
 
+### Firmware images
+
+The images the boards boot aren't in this repository; `public/fw/` is
+git-ignored. The Creator 5's come from a Kiln OS checkout's build
+(`firmware/builds/creator5/<version>/`); `py/stage.sh` puts them there
+(`KILN_FW=<that folder>`). The FLSun T1 and V400 share one,
+`public/fw/t1-flash.bin`: Klipper built for their mainboard and made into a
+flash image with `qemu/flsun_t1_image.sh` (above). A board whose image is
+missing says which file the page looked for.
+
 ### In the browser
 
 `qemu/wasm/build.sh <QEMU v11.1.4 checkout>` builds the same machine for
 the browser (in QEMU's emsdk cross image, `emsdk-wasm64-cross.docker`)
 and puts `qemu-system-arm.js`/`.wasm` (19 MB) in `public/qemu/`; copy a
-firmware image to `public/fw/` and open `/emu.html` (`npm run dev`). The
+firmware image to `public/fw/` ("Firmware images", above) and open
+`/emu.html` (`npm run dev`). The
 build carries QEMU's proposed wasm64 TCG backend (Kohei Tokunaga's v4
 series, not merged; `qemu/wasm/0001-*.patch` is it rebased onto v11.1.4),
 which compiles hot code to wasm. QEMU runs on its own threads over shared
