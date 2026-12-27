@@ -7,6 +7,7 @@
 // ad5xifs.js): its cable, its power, its spools. And the delta's level switch
 // (its Z probe) plugged in or not: unplugged, Kiln OS's config turns
 // probing off as on a printer without one (_KILN_PROBE enabled: False).
+// The V400's accelerometer (src/emu/adxlfeed.ts): an ADXL345 on a USB board.
 //
 // Hardware only: the Klipper add-ons that use it are not part of the
 // simulator; they go on top (py/stage.sh: KILN_SIM_ADDONS).
@@ -14,6 +15,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import type { Card } from './cards';
+import { ADXL_PATH } from './emu/adxlfeed';
 import { ntag215, openspoolNdef, uidFor } from './emu/pn532.js';
 import { store, stored } from './storage';
 
@@ -26,6 +28,7 @@ export interface PeripheralState {
   written: Record<string, string>; // TAGS' id -> what klippy wrote on that tag: its memory, in hex
   camera: boolean;          // a USB camera plugged in
   probe: boolean;           // the level switch (Z probe) plugged in (PROBE_PRINTERS)
+  adxl: boolean;            // the accelerometer board plugged in (ADXL_PRINTERS)
   vds: boolean;             // a Flashforge VDS dryer is part of this printer
   vdsPlugged: boolean;      // ... and plugged in
   vdsRoom: number;          // the room's humidity (%), where an idle chamber creeps back to
@@ -75,6 +78,10 @@ const VDS_FAULTS: [string, string][] = [['', 'None'], ['humidity', 'Humidity sen
   ['temperature', 'Temperature'], ['fan', 'Fan']];
 // printers whose Kiln config has the probe guard (_KILN_PROBE)
 export const PROBE_PRINTERS = ['flsunt1', 'flsunv400'];
+// printers with an accelerometer board to plug in: the V400's ADXL345 sits on
+// a USB board of its own (an STM32F103 running Klipper, the chip on SPI1,
+// PA4 its chip select: mcu/build.sh adxl), not on the mainboard
+export const ADXL_PRINTERS = ['flsunv400'];
 // printers with an IFS on a port of their own (py/kiln_ad5x_config.py)
 const IFS_PRINTERS = ['ad5x'];
 const IFS_PATH = '/dev/ad5x-ifs';
@@ -105,7 +112,7 @@ export function loadPeripherals(printer: string): PeripheralState {
   return {
     reader: !!s.reader, bridge: !!s.bridge, weight: Math.max(0, Number(s.weight) || 0), plugged: s.plugged !== false,
     tag: typeof s.tag === 'string' ? s.tag : null, written: writtenTags(s.written), camera: !!s.camera, probe: s.probe !== false,
-    vds: !!s.vds, vdsPlugged: s.vdsPlugged !== false, vdsRoom: Number(s.vdsRoom) || 45, vdsFast: !!s.vdsFast,
+    adxl: !!s.adxl, vds: !!s.vds, vdsPlugged: s.vdsPlugged !== false, vdsRoom: Number(s.vdsRoom) || 45, vdsFast: !!s.vdsFast,
     vdsFaults: [0, 1].map((i) => (typeof faults[i] === 'string' ? faults[i] : '')),
     ifsPlugged: s.ifsPlugged !== false, ifsPowered: s.ifsPowered !== false,
     ifsSpools: typeof s.ifsSpools === 'number' ? s.ifsSpools & 15 : 0b0111, // new: channels 1 to 3
@@ -122,18 +129,37 @@ function save(printer: string, s: PeripheralState): void {
 }
 
 /** kiln-sim-peripherals.cfg for these peripherals ('' : none): the hardware
- * Kiln OS's config itself has to know about */
+ * the printer's config itself has to know about */
 export function peripheralsConfig(s: PeripheralState, printer: string, kilnConfig: boolean): string {
-  if (s.probe || !kilnConfig || !PROBE_PRINTERS.includes(printer)) return '';
-  return [
+  const out: string[] = [];
+  if (!s.probe && kilnConfig && PROBE_PRINTERS.includes(printer)) out.push(
     '# The page\'s Peripherals card: the level switch unplugged. Probing off, as',
     '# Kiln OS has it on a printer without one (local.cfg): probe moves and new',
     '# meshes are refused, PRINT_START prints on the saved default mesh',
     '[gcode_macro _KILN_PROBE]',
     'variable_enabled: False',
     '',
-  ].join('\n');
+  );
+  if (adxlSetup(s, printer)) out.push(
+    '# The page\'s Peripherals card: the accelerometer board plugged in, set up as',
+    '# FLSun\'s adxl345.cfg has it',
+    '[mcu adxl345Mcu]',
+    `serial: ${ADXL_PATH}`,
+    '',
+    '[adxl345]',
+    'cs_pin: adxl345Mcu:PA4',
+    'spi_bus: spi1',
+    '',
+    '[resonance_tester]',
+    'accel_chip: adxl345',
+    'probe_points: 0, 0, 20',
+    '',
+  );
+  return out.join('\n');
 }
+
+/** The accelerometer board is on this printer */
+export const adxlSetup = (s: PeripheralState, printer: string): boolean => s.adxl && ADXL_PRINTERS.includes(printer);
 
 /** What the worker needs for the card reader (undefined: none) */
 export function readerSetup(s: PeripheralState) {
@@ -223,6 +249,7 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
     if (state.camera && hasCamera(h.printer)) parts.push('camera');
     if (state.vds) parts.push(state.vdsPlugged ? 'VDS' : 'VDS unplugged');
     if (!state.probe && probeRow) parts.push('no level switch');
+    if (adxlSetup(state, h.printer)) parts.push('ADXL345');
     if (IFS_PRINTERS.includes(h.printer)) {
       const n = [0, 1, 2, 3].filter((c) => state.ifsSpools & (1 << c)).length;
       parts.push(!state.ifsPlugged ? 'IFS unplugged' : !state.ifsPowered ? 'IFS off' : `IFS, ${n} spool${n === 1 ? '' : 's'}${state.ifsFault ? ', fault' : ''}`);
@@ -280,6 +307,7 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
       + 'probe moves and new meshes are refused, PRINT_START prints on the saved default mesh. Changing it restarts the printer');
   }
 
+  if (ADXL_PRINTERS.includes(h.printer)) adxlRow();
   if (IFS_PRINTERS.includes(h.printer)) ifsRows();
 
   const kind = () => (!state.reader ? 'off' : state.bridge ? 'bridge' : 'pn532');
@@ -349,6 +377,20 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
   if (state.bridge) scaleRow();
   status();
   return api;
+
+  // The accelerometer board (the V400's: an ADXL345 on USB)
+  function adxlRow() {
+    row('Accelerometer', seg([['off', 'None'], ['adxl', 'ADXL345 (USB board)']],
+      () => (state.adxl ? 'adxl' : 'off'), (v) => {
+        if ((v === 'adxl') === state.adxl || !h.canRestart()) return;
+        state.adxl = v === 'adxl';
+        save(h.printer, state);
+        location.reload();
+      }, 'Accelerometer'),
+      'FLSun\'s accelerometer: an ADXL345 on a USB board of its own (an STM32F103 running Klipper) that clips '
+      + 'to the effector. With it set up, Klipper has [adxl345] and [resonance_tester]: '
+      + 'ACCELEROMETER_QUERY, TEST_RESONANCES, SHAPER_CALIBRATE. It feels the effector\'s moves. Changing it restarts the printer');
+  }
 
   // The AD5X's IFS: its cable (its port answers, or not), its power, its
   // spools, what is wrong with it

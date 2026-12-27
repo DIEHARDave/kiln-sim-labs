@@ -78,6 +78,8 @@ export async function setupKlippyHost({ py, board, boards, files, onResponse = (
       },
       poll() { fill(); return POLLOUT | (rxq.length ? POLLIN : 0); },
     });
+    // a USB board's name sits in a folder (/dev/serial/by-id/)
+    FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
     FS.mkdev(path, uart);
   });
 

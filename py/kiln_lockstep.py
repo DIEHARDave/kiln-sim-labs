@@ -535,6 +535,24 @@ def _no_resource():
         m.getrlimit = getrlimit
         sys.modules['resource'] = m
 
+def _inline_shaper():
+    # Klipper's input shaper calculation runs in a child process, which
+    # Pyodide has none of (multiprocessing.Pipe: "Not supported"): it runs in
+    # klippy itself, and the printer waits for it, as the result is waited
+    # for anyway
+    try:
+        from extras import shaper_calibrate
+    except ImportError:
+        return
+    def background_process_exec(self, method, args):
+        try:
+            return method(*args)
+        except Exception:
+            logging.exception('Exception in remote calculation')
+            raise self.error('Error in remote calculation')
+    shaper_calibrate.ShaperCalibrate.background_process_exec = (
+        background_process_exec)
+
 def _config_extras(config_file):
     # what a config brings of its own, in its first lines ("# kiln-sim:
     # ...", py/kiln_flsun_config.py), before klippy loads anything (this
@@ -568,6 +586,7 @@ def run(config_file, hostname=None):
                         format='%(message)s')
     _no_resource()
     _config_extras(config_file)
+    _inline_shaper()
     # add-ons laid on top (py/stage.sh: KILN_SIM_ADDONS): the simulator's
     # threads, clock and ports as they load (py/kiln_shims.py)
     import kiln_shims

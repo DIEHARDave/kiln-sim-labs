@@ -14,6 +14,11 @@ import type { addAd5xIfs } from './ad5xifs.js';
 import { readDisk, writeDisk, type DiskFiles } from './disk';
 import { addPn532 } from './pn532.js';
 import { addVds } from './vds.js';
+import { WasmBoard } from './wasmboard.js';
+import { AdxlFeed, ADXL_PATH } from './adxlfeed';
+import type { DeltaGeometry } from '../sim/profiles';
+import adxlWasm from '../mcu/wasm/adxl.wasm?url';
+import adxlDict from '../mcu/wasm/adxl.dict?raw';
 
 type TagImage = { uid: number[]; memory: Uint8Array };
 // What the Peripherals card plugs into the printer's host: the config it
@@ -24,10 +29,12 @@ type TagImage = { uid: number[]; memory: Uint8Array };
 export type VdsSetup = { path: string; socket: boolean; plugged: boolean; roomRh: number; rate: number; faults: string[] };
 export type IfsSetup = { path: string; plugged: boolean; powered: boolean; spools: number; fault: string };
 export type IfsLane = { lane: number; present: boolean; loaded: boolean; ranOut: boolean; tip: number; state: number; chan: number };
-export type Peripherals = { cfg: string; reader?: { path: string; plugged: boolean; tag: TagImage | null; bridge?: boolean; weight?: number }; camera?: boolean; vds?: VdsSetup; ifs?: IfsSetup };
+export type Peripherals = { cfg: string; reader?: { path: string; plugged: boolean; tag: TagImage | null; bridge?: boolean; weight?: number }; camera?: boolean; vds?: VdsSetup; ifs?: IfsSetup;
+  // the V400's accelerometer board (an ADXL345 on USB, mcu/build.sh adxl) on the delta's effector
+  adxl?: { delta: DeltaGeometry } };
 
 export type ToWorker =
-  | { kind: 'start'; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; speed: number; origin: string; bridge?: boolean; hostname?: string; printerName?: string; disk?: DiskFiles; peripherals?: Peripherals }
+  | { kind: 'start'; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; speed: number; origin: string; bridge?: boolean; hostname?: string; printerName?: string; disk?: DiskFiles; packages?: string[]; peripherals?: Peripherals }
   | { kind: 'gcode'; line: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'speed'; speed: number }
@@ -94,13 +101,14 @@ let readerLater: { plugged?: boolean; tag?: TagImage | null; grams?: number } = 
 let vds: ReturnType<typeof addVds> | null = null; // the Flashforge VDS dryer (Peripherals)
 let ifs: ReturnType<typeof addAd5xIfs> | null = null; // the AD5X's IFS (Peripherals)
 let cameraOn: boolean | null = null; // a USB camera (null: not a Peripherals printer)
+let accelOn = false; // an accelerometer Klipper can use
 // Kiln's runtime features, as its probe-features writes them at start and
-// when a camera comes or goes (kiln-os board/flsunt1/probe-features)
+// when a camera or an accelerometer comes or goes (kiln-os board/flsunt1/probe-features)
 function writeFeatures() {
   if (!pyFS || cameraOn === null) return;
   pyFS.mkdirTree('/run/kiln');
   pyFS.writeFile('/run/kiln/device-features.json',
-    JSON.stringify({ camera: cameraOn, 'motion.accelerometer': false }) + '\n');
+    JSON.stringify({ camera: cameraOn, 'motion.accelerometer': accelOn }) + '\n');
 }
 // G-code files for klippy's virtual_sdcard (py/config: path /gcodes)
 let pyFS: Parameters<typeof readDisk>[0] | null = null;
@@ -116,12 +124,25 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   const boards = m.boards.map((b) => ({ board: new KilnBoard(b.memory, b.base), path: b.path }));
   board = boards[0].board;
   speed = m.speed;
+  // the V400's accelerometer: its USB board in WebAssembly beside the emulated ones
+  let adxlChip: WasmBoard | null = null;
+  if (m.peripherals?.adxl) {
+    adxlChip = await WasmBoard.create({
+      name: 'adxl',
+      factory: (await import('../mcu/wasm/adxl.mjs')).default,
+      dict: JSON.parse(adxlDict),
+      module: await WebAssembly.compileStreaming(fetch(adxlWasm)),
+      log: (s: string) => post({ kind: 'log', text: `[adxl] ${s}` }),
+    });
+    boards.push({ board: adxlChip as unknown as KilnBoard, path: ADXL_PATH });
+    accelOn = true;
+  }
   post({ kind: 'stage', text: 'Loading Python and klippy…' });
   const pyodideUrl = new URL('/pyodide/', m.origin).href;
   const { loadPyodide } = await import(/* @vite-ignore */ pyodideUrl + 'pyodide.mjs');
   const log = (text: string) => post({ kind: 'log', text });
   const py = await loadPyodide({ indexURL: pyodideUrl, stdout: log, stderr: log });
-  await py.loadPackage(['cffi', 'jinja2']);
+  await py.loadPackage(['cffi', 'jinja2', ...(m.packages ?? [])]);
   pyFS = py.FS;
   py.FS.mkdirTree('/gcodes');
   py.unpackArchive(await (await fetch(new URL('/klippy/klippy.zip', m.origin))).arrayBuffer(), 'zip', { extractDir: '/' });
@@ -193,7 +214,9 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
     for (const f of pendingFiles) upload(f.name, f.text);
   }
   host = await setupKlippyHost({
-    py, boards, files: {}, pace, world: world ?? ad5x,
+    py, boards, files: {}, pace,
+    // the accelerometer feels the effector's moves
+    world: adxlChip ? new AdxlFeed(b, adxlChip, m.peripherals!.adxl!.delta) : world ?? ad5x,
     ...(bridge ? { onApi: bridge.send, onKlippyStart: bridge.reset, fetchGcode } : {}),
     onResponse: (text: string) => post({ kind: 'response', text }),
     onStatus: (status: Record<string, Record<string, unknown>>) => post({ kind: 'status', status }),

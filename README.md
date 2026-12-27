@@ -97,9 +97,15 @@ never.
     Moonraker's webcams, so HelixScreen and slicers show it;
   - the AD5X's IFS (`src/emu/ad5xifs.js`): its cable, its power, its four
     spools (in, or run out) and its faults;
-  - the deltas' level switch, plugged in or not (Kiln OS's config).
+  - the deltas' level switch, plugged in or not (Kiln OS's config);
+  - the V400's accelerometer (`src/emu/adxlfeed.ts`), an ADXL345 on a USB
+    board of its own: Klipper's code for that board in WebAssembly with a
+    model of the chip (`mcu/build.sh adxl`, `mcu/board/sim_adxl345.c`),
+    which feels the effector's moves. ACCELEROMETER_QUERY and
+    SHAPER_CALIBRATE run; the shaper's numbers mean nothing, as the
+    simulated frame has no resonances.
 
-  Adding a reader or a dryer restarts the printer; plugging it in and out,
+  Adding a reader, a dryer or the accelerometer restarts the printer; plugging it in and out,
   tags, weights and faults are live. They are the hardware only: no Klipper
   add-on that reads them is part of the simulator. Add-ons go on top, as on
   a printer: `KILN_SIM_ADDONS=<folder>[:<folder>...] py/stage.sh` lays each

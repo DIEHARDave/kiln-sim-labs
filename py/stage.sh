@@ -13,6 +13,19 @@ KLIPPY=$(cd "${1:-$SIM/build/klippy/klippy}" && pwd)
 mkdir -p "$SIM/public/pyodide" "$SIM/public/klippy"
 cp "$SIM"/node_modules/pyodide/{pyodide.mjs,pyodide.asm.mjs,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json} \
    "$SIM"/node_modules/pyodide/*.whl "$SIM/public/pyodide/"
+# numpy, for Klipper's resonance tools (the V400's accelerometer): Pyodide's
+# own build of it, checked against its lock file
+NUMPY=$(jq -r '.packages.numpy.file_name' "$SIM/public/pyodide/pyodide-lock.json")
+if [ ! -f "$SIM/public/pyodide/$NUMPY" ]; then
+    N=$(mktemp)
+    if curl -fsSL -o "$N" "https://cdn.jsdelivr.net/pyodide/v$(jq -r .version "$SIM/node_modules/pyodide/package.json")/full/$NUMPY" \
+       && echo "$(jq -r '.packages.numpy.sha256' "$SIM/public/pyodide/pyodide-lock.json")  $N" | sha256sum -c --quiet; then
+        install -m 644 "$N" "$SIM/public/pyodide/$NUMPY"
+    else
+        echo "warning: no numpy ($NUMPY): the V400 won't start with its accelerometer" >&2
+    fi
+    rm -f "$N"
+fi
 "$HERE/build_chelper.sh" "$KLIPPY"
 # the zip unpacks at / : klippy/..., home/pyodide/*.py, config/*.cfg
 T=$(mktemp -d)

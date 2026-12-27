@@ -34,7 +34,7 @@ import { isChristmas } from './xmas/season';
 import { showSleigh } from './xmas/sleigh';
 import { Cards, ICONS, consoleCard } from './cards';
 import { testsCard } from './tests';
-import { loadPeripherals, peripheralsCard, peripheralsConfig, ifsSetup, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
+import { adxlSetup, loadPeripherals, peripheralsCard, peripheralsConfig, ifsSetup, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
 import * as power from './power';
 import { store, stored } from './storage';
 import { getLimits, setHost, hostLoadCard } from './hostload';
@@ -990,6 +990,8 @@ if (delta && klippy && boardProfile?.board && !onServer && !powerOff) {
       ...board,
       // Kiln OS's own config (its PRINT_START and macros) with ?config=kiln
       config: kilnConfig && board.kilnConfig ? board.kilnConfig : board.config,
+      // the accelerometer: Klipper's resonance tools need numpy (Kiln's image has it)
+      packages: periph && adxlSetup(periph, profile.id) ? ['numpy'] : undefined,
       speed,
       disk,
       bridge, // a real Moonraker and HelixScreen on this klippy (server/)
@@ -1000,6 +1002,7 @@ if (delta && klippy && boardProfile?.board && !onServer && !powerOff) {
         camera: periph.camera,
         vds: vdsSetup(periph, profile.id),
         ifs: ifsSetup(periph, profile.id),
+        adxl: adxlSetup(periph, profile.id) && profile.delta ? { delta: profile.delta } : undefined,
       } : undefined,
       onVds: (v) => periphView?.vds(v),
       onIfs: (lanes, head) => { periphView?.ifs(lanes, head); scene.setLanes(lanes); },
