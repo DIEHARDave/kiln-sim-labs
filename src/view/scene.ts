@@ -19,6 +19,8 @@ import { Creator5Model } from './creator5';
 import { Christmas } from '../xmas/snow';
 import { DeltaModel } from './deltaview';
 import { TouchScreen } from './touchscreen';
+import { U1Model } from './u1';
+import { M1dModel } from './m1d';
 
 // A printer-specific model: its parts the scene moves and lights
 type PrinterModel = Pick<Creator5Model, 'root' | 'bed' | 'beam' | 'head' | 'bedHeat' | 'nozzleTip' | 'fanBlades' | 'nozzleY' | 'partY'> & {
@@ -179,6 +181,8 @@ export class PrinterScene {
     if (this.printer.profile.id === 'creator5pro') this.buildModel(new Creator5Model(this.printer.profile));
     else if (this.printer.profile.kinematics === 'delta') this.buildModel(new DeltaModel(this.printer.profile));
     else if (this.printer.profile.id === 'ad5x') this.buildModel(new AD5XModel(this.printer.profile));
+    else if (this.printer.profile.id === 'u1') this.buildModel(new U1Model(this.printer.profile));
+    else if (this.printer.profile.id === 'm1d') this.buildModel(new M1dModel(this.printer.profile));
     else this.buildGeneric();
     // the extruded part
     this.active = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.mat(this.filamentColor, { roughness: 0.5 }));
@@ -206,6 +210,35 @@ export class PrinterScene {
     (this.model as { setPowered?: (on: boolean) => void } | null)?.setPowered?.(on);
   }
 
+  // the U1's (Peripherals), kept for a model built later
+  private hat = false;
+  private plate = true;
+  private fans = [0, 0];
+  private spools: (number | null)[] | null = null;
+  private get u1(): U1Model | null {
+    return this.model instanceof U1Model ? this.model : null;
+  }
+  /** The U1's top cover: on the printer or not */
+  setHat(on: boolean): void {
+    this.hat = on;
+    this.u1?.setHat(on);
+  }
+  /** The U1's build plate: on the bed or taken off */
+  setPlate(on: boolean): void {
+    this.plate = on;
+    this.u1?.setPlate(on);
+  }
+  /** The top cover's fans (rpm) */
+  setFans(rpm: number[]): void {
+    this.fans = rpm.slice();
+    this.u1?.setFans(rpm);
+  }
+  /** The U1's spools: each lane's filament color, null none */
+  setSpools(colors: (number | null)[]): void {
+    this.spools = colors.slice();
+    this.u1?.setSpools(colors);
+  }
+
   /** The IFS's channels (Peripherals), for a model that shows its spools */
   setLanes(lanes: { lane: number; loaded: boolean }[]): void {
     (this.model as { setLanes?: (l: typeof lanes) => void } | null)?.setLanes?.(lanes);
@@ -214,6 +247,12 @@ export class PrinterScene {
   private buildModel(m: PrinterModel): void {
     this.model = m;
     (m as { setPowered?: (on: boolean) => void }).setPowered?.(this.powered);
+    if (m instanceof U1Model) {
+      m.setHat(this.hat);
+      m.setPlate(this.plate);
+      m.setFans(this.fans);
+      if (this.spools) m.setSpools(this.spools);
+    }
     this.nozzleY = m.nozzleY;
     this.bed = m.bed;
     this.beam = m.beam;
@@ -419,9 +458,8 @@ export class PrinterScene {
     this.lines.setMatrixAt(this.count, this.tmp.matrix);
     // slightly darker every other layer, so layers read
     const layer = Math.round(d.from[2] / LINE_H);
-    // a line of a printer that knows which filament: in that one's color
-    const tool = (d as { tool?: number }).tool;
-    const tc = tool !== undefined ? this.model?.toolColors?.[tool] : undefined;
+    // a line of a printer that knows which filament (a slot's or a tool's): in that one's color
+    const tc = d.tool !== undefined ? this.model?.toolColors?.[d.tool] : undefined;
     this.color.setHex(tc ?? this.filamentColor).multiplyScalar(layer % 2 ? 0.86 : 1);
     this.lines.setColorAt(this.count, this.color);
     this.count++;

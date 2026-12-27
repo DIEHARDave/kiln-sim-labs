@@ -564,6 +564,7 @@ body.dropping::after {
   width: 100%;
   font-size: 13px;
 }
+.set-row[hidden] { display: none; }
 .set-row .card-seg,
 .set-row .set-button {
   justify-self: start;
@@ -714,6 +715,7 @@ body.dropping::after {
   justify-content: center;
   gap: 14px;
 }
+.helix-frame { display: block; border: 0; }
 .bezel.unpowered > #screen,
 .bezel.unpowered > .helix-frame {
   display: none !important;

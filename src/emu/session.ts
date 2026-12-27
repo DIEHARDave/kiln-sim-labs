@@ -7,6 +7,7 @@
 import { loadFirmware } from './firmware';
 import { KilnBoard, LOCKSTEP } from './kilnboard.js';
 import type { FromWorker, IfsLane, Peripherals, ToWorker, VdsView } from './klippy.worker';
+import type { U1Tag } from '../peripherals';
 import type { Status } from '../sim/moonraker';
 import type { DiskFiles } from './disk';
 
@@ -15,8 +16,16 @@ const QEMU_JS = '/qemu/qemu-system-arm.js';
 export interface SessionOptions {
   image: string;               // the main board's firmware image (URL)
   machine?: string;            // the main board's QEMU machine (default kiln-c5-mainboard)
-  boards?: { machine: string; image: string; path: string }[]; // the printer's other MCUs
+  boards?: { machine: string; image: string; path: string; name?: string }[]; // the printer's other MCUs
+  // a board on the printer's USB that keeps its flash (its whole one: `flash`), powered or unplugged
+  usbBoard?: { machine: string; path: string; flash: Uint8Array; plugged: boolean };
+  onUsbBoard?: (on: boolean) => void;       // its port came or went
+  onAdxlState?: (json: string) => void;     // what Kiln's check of the accelerometer board found
+  onAdxlFiles?: (files: DiskFiles) => void; // the printer's backup of its firmware, once written
+  onScreenLog?: (title: string, line: string | null) => void; // a system job's output on the touchscreen (null: over)
   config: string;              // klippy's config, a path in the bundle
+  bundle?: string;             // klippy's tree, a zip in public/klippy/ (default klippy.zip)
+  packages?: string[];         // Pyodide packages beyond cffi and jinja2
   speed: number;               // printer seconds per wall second, at most (as fast as it goes when it can't)
   bridge?: boolean;            // serve klippy's API to a real Moonraker (server/bridge.py), when it runs
   hostname?: string;           // klippy's host name (what Moonraker and HelixScreen see)
@@ -33,12 +42,13 @@ export interface SessionOptions {
   onStatus?: (st: Status) => void;
   onExit?: (r: string) => void;
   // the world (world.js): the toolhead board's events, the tool held, its log
-  onWorld?: (w: { events: number[][]; tool: number; log: string[] }) => void;
+  onWorld?: (w: { events: number[][]; tool: number; log: string[]; fans?: number[]; lanes?: boolean[] }) => void;
 }
 
 export interface Session {
   board: KilnBoard;            // the main board
   boards: Record<string, KilnBoard>; // every MCU, by machine name
+  list: KilnBoard[];           // every MCU in order (several may share a machine: the U1's heads)
   gcode(line: string): void;
   addFile(name: string, text: string): void;  // into klippy's virtual_sdcard
   time(): number;              // the printer's time (s)
@@ -62,6 +72,14 @@ export interface Session {
   setVdsRoom(rh: number): void;
   /** The VDS's clock against the printer's (1: real time) */
   setVdsRate(rate: number): void;
+  /** The U1's top cover put on or taken off */
+  setU1Hat(on: boolean): void;
+  /** The U1's build plate on the bed or taken off */
+  setU1Plate(on: boolean): void;
+  /** A U1 lane's spool: put in ('in', 'loaded'), taken out ('out'), run out ('end') */
+  setU1Lane(lane: number, state: string): void;
+  /** The tag on a U1 lane's spool (null: none) */
+  setU1Tag(lane: number, tag: U1Tag | null): void;
   /** The AD5X's IFS: its cable in or out */
   plugIfs(on: boolean): void;
   /** ... powered or not */
@@ -70,6 +88,12 @@ export interface Session {
   setIfsFault(fault: string): void;
   /** ... a spool into a channel (1-4), or run out there */
   setIfsSpool(lane: number, on: boolean): void;
+  /** The USB board's cable in or out */
+  plugUsbBoard(on: boolean): void;
+  /** The USB board's flash as it is now */
+  usbBoardFlash(): Uint8Array | null;
+  /** Ask the printer's root agent for something (a file in its folder) */
+  agentRequest(name: string): void;
   /** Pull the plug: the disk as it is (the session is dead after) */
   powerOff(): Promise<DiskFiles>;
 }
@@ -85,7 +109,7 @@ export async function startSession(o: SessionOptions): Promise<Session> {
   for (const spec of specs) {
     const firmware = await loadFirmware(spec.image);
     const bd: KilnBoard = await KilnBoard.boot({
-      factory, firmware, flags: LOCKSTEP, machine: spec.machine,
+      factory, firmware, flags: LOCKSTEP, machine: spec.machine, name: (spec as { name?: string }).name,
       instantiate: (imports: WebAssembly.Imports) =>
         WebAssembly.instantiateStreaming(fetch(new URL('qemu-system-arm.wasm', qemuUrl)), imports),
       log: (s: string) => console.log(`[${spec.machine}]`, s),
@@ -93,6 +117,17 @@ export async function startSession(o: SessionOptions): Promise<Session> {
     all.push({ board: bd, path: spec.path });
   }
   const board = all[0].board;
+  let usbBoard: KilnBoard | null = null;
+  if (o.usbBoard) {
+    const { machine, flash, plugged } = o.usbBoard;
+    usbBoard = await KilnBoard.boot({
+      factory, firmware: flash, flags: LOCKSTEP, machine, keepsFlash: true,
+      instantiate: (imports: WebAssembly.Imports) =>
+        WebAssembly.instantiateStreaming(fetch(new URL('qemu-system-arm.wasm', qemuUrl)), imports),
+      log: (s: string) => console.log(`[${machine}]`, s),
+    });
+    if (!plugged) usbBoard.power(false);
+  }
 
   const worker = new Worker(new URL('./klippy.worker.ts', import.meta.url), { type: 'module' });
   const send = (m: ToWorker) => worker.postMessage(m);
@@ -109,15 +144,21 @@ export async function startSession(o: SessionOptions): Promise<Session> {
     else if (m.kind === 'reader-write') o.onTagWrite?.(m.tag);
     else if (m.kind === 'vds') o.onVds?.(m.view);
     else if (m.kind === 'ifs') o.onIfs?.(m.lanes, m.head);
+    else if (m.kind === 'usb-board') o.onUsbBoard?.(m.on);
+    else if (m.kind === 'adxl-state') o.onAdxlState?.(m.json);
+    else if (m.kind === 'adxl-files') o.onAdxlFiles?.(m.files);
+    else if (m.kind === 'screen-log') o.onScreenLog?.(m.title, m.line);
   };
   let onDisk: ((f: DiskFiles) => void) | null = null;
   send({ kind: 'start', boards: all.map((b) => ({ memory: b.board.memory, base: b.board.base, path: b.path })),
-         config: o.config, speed: o.speed, origin: location.origin,
+         usbBoard: usbBoard && o.usbBoard ? { memory: usbBoard.memory, base: usbBoard.base, path: o.usbBoard.path, plugged: o.usbBoard.plugged } : undefined,
+         config: o.config, speed: o.speed, origin: location.origin, bundle: o.bundle, packages: o.packages,
          bridge: o.bridge, hostname: o.hostname, printerName: o.printerName, disk: o.disk,
          peripherals: o.peripherals });
   return {
     board,
     boards: Object.fromEntries(specs.map((sp, i) => [sp.machine, all[i].board])),
+    list: all.map((b) => b.board),
     gcode: (line) => send({ kind: 'gcode', line }),
     addFile: (name, text) => send({ kind: 'file', name, text }),
     time: () => board.parkTime() / 1e9,
@@ -132,10 +173,17 @@ export async function startSession(o: SessionOptions): Promise<Session> {
     setVdsFault: (chamber, fault) => send({ kind: 'vds-fault', chamber, fault }),
     setVdsRoom: (rh) => send({ kind: 'vds-room', rh }),
     setVdsRate: (rate) => send({ kind: 'vds-rate', rate }),
+    setU1Hat: (on) => send({ kind: 'u1-hat', on }),
+    setU1Plate: (on) => send({ kind: 'u1-plate', on }),
+    setU1Lane: (lane, state) => send({ kind: 'u1-lane', lane, state }),
+    setU1Tag: (lane, tag) => send({ kind: 'u1-tag', lane, tag }),
     plugIfs: (on) => send({ kind: 'ifs-plug', on }),
     setIfsPower: (on) => send({ kind: 'ifs-power', on }),
     setIfsFault: (fault) => send({ kind: 'ifs-fault', fault }),
     setIfsSpool: (lane, on) => send({ kind: 'ifs-spool', lane, on }),
+    plugUsbBoard: (on) => { usbBoard?.power(on); },
+    usbBoardFlash: () => (usbBoard as unknown as { flash?(): Uint8Array } | null)?.flash?.() ?? null,
+    agentRequest: (name) => send({ kind: 'agent-request', name }),
     powerOff: () => new Promise((resolve) => {
       onDisk = (files) => { worker.terminate(); resolve(files); };
       send({ kind: 'power-off' });

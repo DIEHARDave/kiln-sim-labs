@@ -111,7 +111,7 @@ still in its first download.
   (it carries on across the reloads). `?test=print` or
   `?test=power-resume` starts one.
   The **Peripherals** card plugs hardware into the printer's host (the
-  emulated deltas and AD5X, and the emulated Creator 5 on Kiln OS's
+  emulated deltas, AD5X and U1, and the emulated Creator 5 on Kiln OS's
   config):
   - a card reader (`src/emu/pn532.js`): a PN532 on a USB-serial adapter
     (`/dev/ttyUSB0`), or a LaneTag Bridge, a PN532 and an HX711 scale on
@@ -126,9 +126,19 @@ still in its first download.
     Moonraker's webcams, so HelixScreen and slicers show it;
   - the AD5X's IFS (`src/emu/ad5xifs.js`): its cable, its power, its four
     spools (in, or run out) and its faults;
-  - the deltas' level switch, plugged in or not (Kiln OS's config).
+  - the deltas' level switch, plugged in or not (Kiln OS's config);
+  - the Snapmaker U1's own, the only rows on its card: four lanes with a
+    spool each (loaded to the head, at the feeder's port, or none; **Run
+    out** ends it mid-print) and the RFID tag on it, the build plate (off
+    for the XYZ offset calibration) and the top cover with its two fans;
+  - the V400's accelerometer (`src/emu/adxlfeed.ts`), an ADXL345 on a USB
+    board of its own: Klipper's code for that board in WebAssembly with a
+    model of the chip (`mcu/build.sh adxl`, `mcu/board/sim_adxl345.c`),
+    which feels the effector's moves. ACCELEROMETER_QUERY and
+    SHAPER_CALIBRATE run; the shaper's numbers mean nothing, as the
+    simulated frame has no resonances.
 
-  Adding a reader or a dryer restarts the printer; plugging it in and out,
+  Adding a reader, a dryer or the accelerometer restarts the printer; plugging it in and out,
   tags, weights and faults are live. They are the hardware only: no Klipper
   add-on that reads them is part of the simulator. Add-ons go on top, as on
   a printer: `KILN_SIM_ADDONS=<folder>[:<folder>...] py/stage.sh` lays each
@@ -429,6 +439,46 @@ Its **Printer host** setting puts Moonraker and HelixScreen under the CPU
 and memory of the T1's or the V400's host (measured on them), and the
 **Host load** card shows their load against it (`server/README.md`).
 
+#### The V400's accelerometer board
+
+The V400's ADXL345 sits on a USB board of its own, with its own chip (an
+STM32F103 clone) and Klipper on it. `qemu/hw/arm/kiln_adxl.c` (machine
+`kiln-flsun-v400-adxl`) is that board: the chip's whole flash and its
+controller, with the read protection FLSun sets, the USB device
+controller with a host at the other end, SPI and the ADXL345. It boots
+what FLSun ships, Klipper v0.10, and keeps what is written to its flash.
+
+In the page it is the Peripherals card's **Accelerometer**, with
+`&config=kiln`. Kiln OS can't use FLSun's firmware, so it does what it does
+on the printer: it checks the board before Klipper starts, asks on the
+screen (**Flash** or **Keep stock**), and flashes its own firmware in
+place, over USB. The tool is Kiln's (`kiln-flsun-adxl`), as is Klipper's
+side (`[kiln_flsun_mcu]`, `KILN_ADXL`, `KILN_ADXL_FLASH`);
+`py/kiln_adxl.py` stands in for what starts it, the printer's init and its
+root agent. The browser keeps the board's flash and Kiln's backup of
+FLSun's firmware across reloads. The card has the board's cable, live;
+**Roll back**, the tool's own rollback from that backup; and **As
+shipped**, a board with FLSun's firmware and no backup. A flash is some
+40,000 exchanges with the board, one after the other: about 2 minutes on
+the printer, longer here, with the printer's clock nearly standing still
+meanwhile.
+
+`py/stage.sh` needs three things for it: a Kiln OS tree with the tool
+(`KILN_FLSUN`; no release has it yet), a build of Kiln's firmware for the
+board (`KILN_ADXL_FW=<dir>`: `klipper.bin`, `klipper.dict`,
+`ramflash.bin`, `shim.bin`), and a dump of a board's flash as FLSun ships
+it, 128 KB (`KILN_ADXL_FLASH=<file>`, or `stock.bin` in that folder). None
+is in this repository. Without them the accelerometer is Klipper's code in
+WebAssembly, already set up, with nothing to flash.
+
+Natively, on a pty, with any Klipper built for the board (STM32F103, no
+boot loader, USB) as the flash's start:
+
+```sh
+truncate -s 128K flash.bin && dd if=out/klipper.bin of=flash.bin conv=notrunc
+qemu-system-arm -M kiln-flsun-v400-adxl,flash=flash.bin -display none -serial pty -icount shift=0,align=off,sleep=on
+```
+
 ### The Flashforge AD5X's two boards
 
 The AD5X's main board and toolhead board are the same N32G455 as the
@@ -484,6 +534,48 @@ shift=0,align=off,sleep=on` on a pty, and klippy on the main board's
 clock (`KILN_VCLOCK=<main board's file>`); the X switch has no host
 there (home X in the page, or `SET_KINEMATIC_POSITION`).
 
+### The Sovol M1D, on the server
+
+The M1D (`?engine=emulated&printer=m1d`) has seven boards on a CAN bus,
+`qemu/hw/arm/kiln_m1d.c`: two STM32F407 and five STM32F103, more than a tab
+runs in real time. So its boards run natively on the page's server, in
+lockstep with Sovol's own klippy under CPython (`py/native/`), and the page
+follows that printer's Moonraker. It needs a backup of an M1D: none of
+Sovol's files are here. `server/native/README.md` has the setup and what is
+modeled.
+
+### The Snapmaker U1
+
+The U1 (`?engine=emulated&printer=u1`) runs in the tab: its main board
+(AT32F403A) and its four toolhead boards (AT32F415, on USB), five QEMU
+machines in `qemu/hw/arm/kiln_u1.c`, with Snapmaker's own klippy in Pyodide
+in lockstep. All of it is built from the Klipper source Snapmaker publishes:
+
+    git clone https://github.com/Snapmaker/u1-klipper.git
+    git -C u1-klipper checkout 7ac453b5      # release 2.1.0
+    py/stage.sh && py/u1/stage_u1.sh u1-klipper
+
+`py/u1/stage_u1.sh` builds both firmware images with Snapmaker's configs
+(`public/fw/u1-main.bin`, `u1-head.bin`) and packs its klippy and its
+`lava/printer.cfg` as `public/klippy/u1.zip`. The QEMU build has to be one
+with `kiln_u1.c` in it (`qemu/setup.sh`, `qemu/wasm/build.sh`).
+
+Modeled between the boards (`src/emu/u1world.js`): the four docks and the
+hall sensors that tell a parked head from a held one, each head's
+inductance coil over the bed (homing Z, the mesh, the XYZ offset
+calibration's hole), the feeders with their switches, the heaters, the top
+cover's fans, and the supplies klippy switches at start (`lava_io`). The
+host's RFID readers, two FM175xx on SPI, are `py/u1/host/spidev.py`.
+Snapmaker's reader takes only MIFARE Classic tags with its signature, so
+the tags the page can make read as no spool, as on the printer; a dump of
+a real one can be loaded from a file.
+
+Not here: Snapmaker's touchscreen and the other programs on its host, its
+cameras (and the detection that runs on them), and its cloud (paho-mqtt has
+no broker). The plate's thickness and the calibration hole's size are
+guesses. The simulated engine (`?engine=sim&printer=u1`) has the same model
+and its tool changes without any firmware.
+
 ### Firmware images
 
 The images the boards boot aren't in this repository; `public/fw/` is
@@ -491,7 +583,8 @@ git-ignored. The Creator 5's come from a Kiln OS checkout's build
 (`firmware/builds/creator5/<version>/`); `py/stage.sh` puts them there
 (`KILN_FW=<that folder>`). The FLSun T1 and V400 share one,
 `public/fw/t1-flash.bin`: Klipper built for their mainboard and made into a
-flash image with `qemu/flsun_t1_image.sh` (above). A board whose image is
+flash image with `qemu/flsun_t1_image.sh` (above). The U1's two are built by
+`py/u1/stage_u1.sh` (above). A board whose image is
 missing says which file the page looked for.
 
 ### In the browser

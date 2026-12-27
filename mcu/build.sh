@@ -12,8 +12,11 @@
 # (mcu/check_dicts.py compares them).
 #
 # usage: [KILN=<Kiln OS checkout>] mcu/build.sh [board...]
-#   boards: main eboard heater (the Creator 5's, default: all three), ad5x-main
-#   ad5x-eboard ad5x-ifs (the AD5X's). KILN defaults to
+#   boards: main eboard heater (the Creator 5's) adxl (default: these),
+#   ad5x-main ad5x-eboard ad5x-ifs (the AD5X's). adxl: the FLSun V400's
+#   accelerometer, a USB board (STM32F103) that is only an ADXL345: Kiln
+#   has no build of it, so its config and the dictionary of a native build
+#   of that config on the same Klipper tree are here (mcu/configs/). KILN defaults to
 #   ~/workspace/kiln-c5-dl: firmware/builds/klipper-mainline (its patched
 #   Klipper tree, never written to: linked into build/mcu/<board>/tree),
 #   klipper/mcu-configs, klipper/creator5/motor, firmware/builds/creator5,
@@ -32,15 +35,16 @@ DICTS=$KILN/firmware/builds/creator5/$(git -C "$KLIPPER" describe --tags --alway
 [ -d "$DICTS" ] || { echo "no real build for $(basename "$DICTS") in $(dirname "$DICTS")" >&2; exit 1; }
 DEST=$HERE/../src/mcu/wasm
 BOARDS=("$@")
-[ ${#BOARDS[@]} -gt 0 ] || BOARDS=(main eboard heater)
-declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard
+[ ${#BOARDS[@]} -gt 0 ] || BOARDS=(main eboard heater adxl)
+declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard [adxl]=flsunv400-adxl
     [ad5x-main]=ad5x-mainboard [ad5x-eboard]=ad5x-eboard [ad5x-ifs]=ad5x-ifs)
-declare -A DICT=([main]=mainboard-stageb [eboard]=eboard [heater]=heaterboard)
+declare -A DICT=([main]=mainboard-stageb [eboard]=eboard [heater]=heaterboard [adxl]=flsunv400-adxl)
 # The AD5X's dictionaries: the ones Kiln keeps of what the printers run
 AD5X_DICTS=$KILN/klipper/mcu-dicts
 declare -A DICT_FILE=([ad5x-main]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/mainboard.dict
     [ad5x-eboard]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/eboard.dict
-    [ad5x-ifs]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED_IFS")/ifs.dict)
+    [ad5x-ifs]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED_IFS")/ifs.dict
+    [adxl]=$HERE/configs/flsunv400-adxl.dict)
 mkdir -p "$DEST"
 
 # One board's WebAssembly module from its native build's sources: board,
@@ -104,6 +108,7 @@ link_variant() {
     local exports=_wasm_main,_wasm_grant,_wasm_now,_wasm_rx,_wasm_tx,_wasm_events,_wasm_events_lost,_wasm_set_input,_wasm_set_adc,_wasm_get_output,_malloc,_free
     grep -q '^CONFIG_SIM_C5_MOTORS=y' "$W/.config" && exports+=,_wasm_motor_position,_wasm_motor_on,_wasm_motor_angle,_wasm_plant_model
     grep -q '^CONFIG_SIM_FREQCOUNT=y' "$W/.config" && exports+=,_wasm_set_freq
+    grep -q '^CONFIG_SIM_ADXL345=y' "$W/.config" && exports+=,_wasm_set_accel
     # Asyncify: only the scheduler's path to irq_wait (the one place a board
     # waits for the host) and command_reset unwind; the timer code (the
     # motor control) needs no instrumentation
@@ -121,6 +126,10 @@ build_board() {
     local b=$1 W=$HERE/../build/mcu/$1
     local kconf=$KILN/klipper/mcu-configs/${KCONF[$b]}.mainline.config
     local dict=${DICT_FILE[$b]:-$DICTS/${DICT[$b]:-}.dict}
+    # a board Kiln has no build of: its config from here
+    if [ -f "$HERE/configs/${KCONF[$b]}.config" ]; then
+        kconf=$HERE/configs/${KCONF[$b]}.config
+    fi
     rm -rf "${W:?}"
     mkdir -p "$W/tree"
     (cd "$KLIPPER" && git ls-files) | while read -r f; do
@@ -166,6 +175,8 @@ build_board() {
         # The real chip's SPI and I2C (the GD32H7 port has neither)
         python3 -c "import json,sys; 'spi_bus' in json.load(open(sys.argv[1]))['enumerations'] and print('CONFIG_SIM_SPI_I2C=y')" "$dict"
         python3 -c "import json,sys; v=json.load(open(sys.argv[1]))['config'].get('PWM_MAX'); v and print('CONFIG_SIM_PWM_MAX=%d' % v)" "$dict"
+        # the accelerometer board: the chip on its SPI bus (sim_adxl345.c)
+        [ "$b" = adxl ] && echo "CONFIG_SIM_ADXL345=y"
     } > "$W/.config"
     make -s -C "$W/tree" KCONFIG_CONFIG="$W/.config" OUT="$W/native/" olddefconfig >/dev/null
     # Klipper's build up to its command tables and dictionary (no link: the
@@ -203,7 +214,7 @@ for b in "${BOARDS[@]}"; do
     build_board "$b"
 done
 # the boards not rebuilt keep their lines
-for b in main main-foc eboard heater ad5x-main ad5x-eboard ad5x-ifs; do
+for b in main main-foc eboard heater adxl ad5x-main ad5x-eboard ad5x-ifs; do
     grep -q "^$b: " "$DEST/BUILD.txt.new" || grep "^$b: " "$DEST/BUILD.txt" >> "$DEST/BUILD.txt.new" 2>/dev/null || true
 done
 sort -o "$DEST/BUILD.txt" "$DEST/BUILD.txt.new"

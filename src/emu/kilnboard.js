@@ -15,7 +15,7 @@ const EV = RX + RX_SIZE, EV_COUNT = 65536, REC = 16;
 // version 2: the host's inputs, the main board's motor angles
 const IN_HEAD = EV + EV_COUNT * REC, IN_TAIL = IN_HEAD + 4, ANGLES = IN_HEAD + 8;
 const IN = ANGLES + 4 * 8, IN_COUNT = 1024;
-const IN_GPIO_LEVEL = 0x81, IN_ANALOG = 0x82, IN_RESET = 0x83;
+const IN_GPIO_LEVEL = 0x81, IN_ANALOG = 0x82, IN_RESET = 0x83, IN_VALUE = 0x84;
 export const FREE_RUN = 1, LOCKSTEP = 2, ATTENTION = 4, PROFILE = 8;
 
 export class KilnBoard {
@@ -27,12 +27,18 @@ export class KilnBoard {
    * @param {number} [o.flags]  FREE_RUN, LOCKSTEP
    * @param {(s: string) => void} [o.log]
    * @param {string} [o.machine]  QEMU's machine: kiln-c5-mainboard (default), kiln-c5-heaterboard, kiln-c5-eboard
+   * @param {string} [o.name]  QEMU's -name: which of several alike boards (the U1's heads: e0-e3)
+   * @param {boolean} [o.keepsFlash]  the image is the chip's whole flash and the board keeps what is
+   *   written to it, over its resets (machines with a "flash" property); flash() reads it back
    */
-  static async boot({ factory, instantiate, firmware, flags = 0, log = () => {}, machine = 'kiln-c5-mainboard' }) {
+  static async boot({ factory, instantiate, firmware, flags = 0, log = () => {}, machine = 'kiln-c5-mainboard', name, keepsFlash = false }) {
     let memory;
     const M = await factory({
-      arguments: ['-M', machine, '-kernel', '/fw.bin', '-display', 'none',
+      arguments: ['-M', keepsFlash ? `${machine},flash=/fw.bin` : machine, ...(name ? ['-name', name] : []),
+                  ...(keepsFlash ? [] : ['-kernel', '/fw.bin']), '-display', 'none',
                   '-icount', 'shift=0,sleep=off', '-d', 'guest_errors',
+                  // the translated code's buffer in the 256 MiB heap (qemu/wasm/0003-*.patch)
+                  '-accel', 'tcg,tb-size=32',
                   '-monitor', 'none', '-serial', 'null'],
       instantiateWasm(imports, done) {
         memory = imports.env?.memory ?? imports.a?.memory;
@@ -48,19 +54,24 @@ export class KilnBoard {
       print: (s) => log(s),
       printErr: (s) => { if (s && !s.includes('unsupported syscall')) log(s); },
     });
-    return new KilnBoard(memory, Number(M._kiln_bridge()));
+    const board = new KilnBoard(memory, Number(M._kiln_bridge()));
+    if (keepsFlash) board.flash = () => M.FS.readFile('/fw.bin').slice();
+    return board;
   }
 
   constructor(memory, base) {
     this.memory = memory;
     this.base = base;
   }
-  get u32() { return new Uint32Array(this.memory.buffer, this.base, 24); }
+  // The views on the bridge, made once, not at every access (several per
+  // lockstep step). Shared memory never detaches, and the bridge sits in
+  // the memory QEMU starts with, so they stay valid
+  get u32() { return (this._u32 ??= new Uint32Array(this.memory.buffer, this.base, 24)); }
   // through the input ring's head and tail (version 2)
-  get u32in() { return new Uint32Array(this.memory.buffer, this.base, IN_TAIL / 4 + 1); }
-  get i32() { return new Int32Array(this.memory.buffer, this.base, 24); }
-  get u8() { return new Uint8Array(this.memory.buffer, this.base); }
-  get view() { return new DataView(this.memory.buffer, this.base); }
+  get u32in() { return (this._u32in ??= new Uint32Array(this.memory.buffer, this.base, IN_TAIL / 4 + 1)); }
+  get i32() { return (this._i32 ??= new Int32Array(this.memory.buffer, this.base, 24)); }
+  get u8() { return (this._u8 ??= new Uint8Array(this.memory.buffer, this.base)); }
+  get view() { return (this._view ??= new DataView(this.memory.buffer, this.base)); }
 
   setFlag(flag, on) {
     if (on) Atomics.or(this.u32, FLAGS / 4, flag);
@@ -160,6 +171,17 @@ export class KilnBoard {
   /** Reset the board (its NRST pulled), at its next poll */
   reset() {
     return this._input(IN_RESET, 0, 0, 0);
+  }
+
+  /** A machine's own input (IN_VALUE): what unit and index mean is the machine's */
+  setValue(unit, index, value) {
+    return this._input(IN_VALUE, unit, index, value);
+  }
+
+  /** Switch the board's supply: off holds it powered down, on boots it (machines
+   *  that call kiln_power_register(); others only reset) */
+  power(on) {
+    return this._input(IN_RESET, 1, 0, on ? 1 : 0);
   }
 
   /** The main board's motor angles (rad), as its motor model has them; on

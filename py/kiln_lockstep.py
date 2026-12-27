@@ -16,12 +16,12 @@
 #
 # Copyright (C) 2026  Hunter Laux
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import logging, os, sys, time, types
+import importlib, logging, os, sys, time, types
 
 import js
 from pyodide.ffi import run_sync
 
-KLIPPY = '/klippy'
+KLIPPY = os.environ.get('KILN_KLIPPY', '/klippy')  # (natively: py/native/kiln_native.py)
 sys.path[:0] = [KLIPPY]
 DEVICE = '/dev/kiln'
 
@@ -100,19 +100,28 @@ except ImportError:
 sys.modules['serial'] = types.SimpleNamespace(
     Serial=Serial, SerialException=SerialException)
 
+# a bundle's own setup before klippy loads (the U1's: py/u1/pyodide/kiln_bundle.py)
+try:
+    import kiln_bundle
+except ImportError:
+    pass
 import util, reactor, serialhdl, klippy
 util.clear_hupcl = lambda fd: None
 
 # klippy's executor (virtual_sdcard's file reads) without its thread: its
 # submit() runs the call inline when it isn't waiting for work
-import extras.aio_executor as aio_executor
-class InlineExecutor(aio_executor.Executor):
-    def __init__(self, reactor, thread_name=""):
-        self.reactor = reactor
-        self._wait_for_work = False
-    def join(self):
-        pass
-aio_executor.Executor = InlineExecutor
+try:
+    import extras.aio_executor as aio_executor
+except ImportError:
+    aio_executor = None     # an older klippy (Sovol's M1D, Snapmaker's U1) has none
+if aio_executor is not None:
+    class InlineExecutor(aio_executor.Executor):
+        def __init__(self, reactor, thread_name=""):
+            self.reactor = reactor
+            self._wait_for_work = False
+        def join(self):
+            pass
+    aio_executor.Executor = InlineExecutor
 
 # No programs run in the browser (git for INSTALL_PLUGIN, flashing tools):
 # Kiln reports the OSError it gets, here one that says why
@@ -219,9 +228,28 @@ class _Charge:
 # The reactor: sleeping is letting the board run
 ######################################################################
 
+class _LockstepPoll:
+    # An older reactor (Sovol's M1D, Snapmaker's U1) has no _check_fd_activity: its
+    # dispatch loop calls poll() itself. This poll object routes that call
+    # through the reactor's lockstep wait.
+    def __init__(self, reactor_, poll):
+        self._reactor = reactor_
+        self._poll = poll
+        self.register = poll.register
+        self.unregister = poll.unregister
+        self.modify = poll.modify
+    def poll(self, timeout_ms=None):
+        timeout = 0. if timeout_ms is None or timeout_ms < 0 else timeout_ms / 1000.
+        return self._reactor._check_fd_activity(timeout)
+
+_OLD_REACTOR = not hasattr(reactor.PollReactor, '_check_fd_activity')
+
 class LockstepReactor(reactor.PollReactor):
     def __init__(self):
         reactor.PollReactor.__init__(self)
+        if _OLD_REACTOR:
+            self._raw_poll = self._poll
+            self._poll = _LockstepPoll(self, self._raw_poll)
         self.serial_readers = []
         self._charge = _Charge()
         self._set_time(run_sync(js.kilnHost.parkTime()))
@@ -276,10 +304,14 @@ class LockstepReactor(reactor.PollReactor):
         if waketime == self.monotonic():
             waketime += 0.000001
         return reactor.PollReactor.pause(self, waketime)
+    def _poll_now(self):
+        if _OLD_REACTOR:
+            return self._raw_poll.poll(0)
+        return reactor.PollReactor._check_fd_activity(self, 0.)
     def _check_fd_activity(self, timeout):
         self._pay()
         sq_next = self._pump()
-        res = reactor.PollReactor._check_fd_activity(self, 0.)
+        res = self._poll_now()
         if timeout <= 0.:
             self._spin_check(res)
         if res or timeout <= 0.:
@@ -289,14 +321,21 @@ class LockstepReactor(reactor.PollReactor):
         if waketime > now:
             self._advance(waketime)
             self._pump()
-        return reactor.PollReactor._check_fd_activity(self, 0.)
+        return self._poll_now()
     def _sys_pause(self, waketime):
         self._pay()
+        # (what klippy just queued goes out now, not after the pause: a
+        # firmware restart sends "reset", pauses and closes the port)
+        self._pump()
         while self.monotonic() < waketime:
             self._advance(waketime)
             self._pump()
         return self.monotonic()
     def finalize(self):
+        # Ports others opened on it (a flashing tool's: kiln_adxl.py) close
+        # with it: left open, what comes in on them would wait forever
+        for sr in list(self.serial_readers):
+            sr.disconnect()
         # The reactor is dropped (a firmware restart makes a new one): its
         # greenlets are left suspended rather than each sent GreenletExit.
         # On JSPI a finished greenlet wakes its parent, often another of
@@ -314,15 +353,21 @@ class LockstepReactor(reactor.PollReactor):
 # serialhdl: the session without its background thread
 ######################################################################
 
-def _start_session(self, serial_dev, serial_fd_type=b'u', client_id=0):
+def _start_session(self, serial_dev, serial_fd_type=b'u', client_id=0,
+                   identify_timeout=5.):
+    # (the timeout: Sovol's klippy passes its own)
     self.serial_dev = serial_dev
     self.serialqueue = self.ffi_main.gc(
         self.ffi_lib.serialqueue_alloc(serial_dev.fileno(), serial_fd_type,
-                                       client_id, self.sq_name),
+                                       client_id,
+                                       # a name only on newer Klipper (not
+                                       # Snapmaker's U1)
+                                       *((self.sq_name,) if hasattr(self, 'sq_name')
+                                         else ())),
         self.ffi_lib.serialqueue_free)
     self.kiln_response = self.ffi_main.new('struct pull_queue_message *')
     self.reactor.serial_readers.append(self)
-    return _orig_start_session_rest(self, serial_fd_type)
+    return _orig_start_session_rest(self, serial_fd_type, identify_timeout)
 
 def kiln_pump(self):
     # The background thread's loop, for the messages waiting now
@@ -354,11 +399,11 @@ def kiln_pump(self):
                               self.warn_prefix)
     return next_t
 
-def _orig_start_session_rest(self, serial_fd_type):
+def _orig_start_session_rest(self, serial_fd_type, identify_timeout):
     # serialhdl.SerialReader._start_session after its thread start
     import msgproto
     completion = self.reactor.register_callback(self._get_identify_data)
-    identify_data = completion.wait(self.reactor.monotonic() + 5.)
+    identify_data = completion.wait(self.reactor.monotonic() + identify_timeout)
     if identify_data is None:
         logging.info("%sTimeout on connect", self.warn_prefix)
         self.disconnect()
@@ -390,9 +435,15 @@ def _disconnect(self):
         self.serial_dev.close()
         self.serial_dev = None
     # Abort any waiting commands and then restore ability to wait
-    self.abort_wait_acks()
-    self.pending_notifications.clear()
-    self.can_wait_acks = True
+    # (an older klippy, as Sovol's or Snapmaker's, only completes the notifications)
+    if hasattr(self, 'abort_wait_acks'):
+        self.abort_wait_acks()
+        self.pending_notifications.clear()
+        self.can_wait_acks = True
+    else:
+        for pn in self.pending_notifications.values():
+            pn.complete(None)
+        self.pending_notifications.clear()
 
 serialhdl.SerialReader._start_session = _start_session
 serialhdl.SerialReader.kiln_pump = kiln_pump
@@ -529,12 +580,33 @@ def _no_resource():
         m.getrlimit = getrlimit
         sys.modules['resource'] = m
 
+def _inline_shaper():
+    # Klipper's input shaper calculation runs in a child process, which
+    # Pyodide has none of (multiprocessing.Pipe: "Not supported"): it runs in
+    # klippy itself, and the printer waits for it, as the result is waited
+    # for anyway
+    try:
+        from extras import shaper_calibrate
+    except ImportError:
+        return
+    def background_process_exec(self, method, args):
+        try:
+            return method(*args)
+        except Exception:
+            logging.exception('Exception in remote calculation')
+            raise self.error('Error in remote calculation')
+    shaper_calibrate.ShaperCalibrate.background_process_exec = (
+        background_process_exec)
+
 def _config_extras(config_file):
     # what a config brings of its own, in its first lines ("# kiln-sim:
     # ...", py/kiln_flsun_config.py), before klippy loads anything (this
     # tab's FS only):
     #   extras <dir>   Kiln extras, over klippy's
     #   device <file>  the printer's /etc/kiln/device.json
+    #   system <module>  what the printer's system does around klippy:
+    #                  boot(reactor) once before it starts, attach(printer)
+    #                  for each klippy (returned)
     import shutil
     here = os.path.dirname(config_file)
     with open(config_file) as f:
@@ -544,8 +616,11 @@ def _config_extras(config_file):
             if words[:2] != ['#', 'kiln-sim:'] or len(words) < 4:
                 break
             lines.append(words[2:4])
+    system = []
     for what, arg in lines:
         src = os.path.join(here, arg)
+        if what == 'system':
+            system.append(arg)
         if what == 'extras':
             dst = os.path.join(os.path.dirname(klippy.__file__), 'extras')
             for name in sorted(os.listdir(src)):
@@ -556,12 +631,14 @@ def _config_extras(config_file):
             os.makedirs('/etc/kiln', exist_ok=True)
             shutil.copy(src, '/etc/kiln/device.json')
             logging.info("kiln: /etc/kiln/device.json from %s", src)
+    return system
 
 def run(config_file, hostname=None):
     logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                         format='%(message)s')
     _no_resource()
-    _config_extras(config_file)
+    system = _config_extras(config_file)
+    _inline_shaper()
     # add-ons laid on top (py/stage.sh: KILN_SIM_ADDONS): the simulator's
     # threads, clock and ports as they load (py/kiln_shims.py)
     import kiln_shims
@@ -581,12 +658,19 @@ def run(config_file, hostname=None):
                   'linux_version': '?',
                   # as klippy's -l: plugins put their own logs beside it
                   'log_file': '/home/klipper/printer_data/logs/klippy.log'}
+    system = [importlib.import_module(name) for name in system]
+    for s in system:
+        r = LockstepReactor()
+        s.boot(r)
+        r.finalize()
     while True:
         r = LockstepReactor()
         kiln_shims.attach(r)
         printer = klippy.Printer(r, None, start_args)
         klippy.kiln_printer = printer   # for tests to look inside
         _publish_status(printer)
+        for s in system:
+            s.attach(printer)
         if api_fd is not None:
             # a new klippy: a real Moonraker's connection ends, it connects
             # again (the page's bridge, when there is one)
