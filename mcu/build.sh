@@ -129,6 +129,9 @@ link_variant() {
     grep -q '^CONFIG_SIM_FREQCOUNT=y' "$W/.config" && exports+=,_wasm_set_freq
     grep -q '^CONFIG_SIM_ADXL345=y' "$W/.config" && exports+=,_wasm_set_accel
     grep -q '^CONFIG_SIM_CAN=y' "$W/.config" && exports+=,_wasm_set_uuid
+    grep -q '^CONFIG_SIM_LDC1612=y' "$W/.config" && exports+=,_wasm_set_freq
+    grep -q '^CONFIG_SIM_LIS2DW=y' "$W/.config" && exports+=,_wasm_lis2dw
+    grep -q '^CONFIG_SIM_TACHO=y' "$W/.config" && exports+=,_wasm_set_tacho
     # Asyncify: only the scheduler's path to irq_wait (the one place a board
     # waits for the host) and command_reset unwind; the timer code (the
     # motor control) needs no instrumentation
@@ -202,6 +205,9 @@ build_board() {
         [ "$b" = adxl ] && echo "CONFIG_SIM_ADXL345=y"
         # the M1D's boards: a CAN port, and their TMC2209s at address 3
         [[ $b = m1d-* ]] && printf 'CONFIG_SIM_CAN=y\nCONFIG_SIM_TMC_ADDR=3\n'
+        # its STM32F103s: the toolheads' chips and the fans' tachometers
+        # (the world says which board has them: src/emu/m1dworld.js)
+        [ "$b" = m1d-f103 ] && printf 'CONFIG_SIM_%s=y\n' LDC1612 LIS2DW TACHO
         true
     } > "$W/.config"
     make -s -C "$W/tree" KCONFIG_CONFIG="$W/.config" OUT="$W/native/" olddefconfig >/dev/null

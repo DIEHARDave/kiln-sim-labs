@@ -16,6 +16,8 @@ src-y += simulator/serial.c generic/serial_irq.c
 endif
 src-$(CONFIG_SIM_FREQCOUNT) += simulator/freqcount.c
 src-$(CONFIG_SIM_ADXL345) += simulator/sim_adxl345.c
+src-$(CONFIG_SIM_LDC1612) += simulator/sim_ldc1612.c
+src-$(CONFIG_SIM_LIS2DW) += simulator/sim_lis2dw.c
 
 # Kiln's step glue, as the GD32H7 build has it (mcu/build.sh links its
 # sources into src/stepglue/), on simulated power stages (c5_motor.c). Its

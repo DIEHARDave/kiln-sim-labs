@@ -17,6 +17,12 @@
 #if CONFIG_SIM_C5_MOTORS
 #include "stepglue_klipper.h" // stepglue_vpin_write
 #endif
+#if CONFIG_SIM_LDC1612
+#include "sim_ldc1612.h" // ldc1612_i2c_read
+#endif
+#if CONFIG_SIM_LIS2DW
+#include "sim_lis2dw.h" // lis2dw_out
+#endif
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
@@ -91,6 +97,28 @@ wasm_set_input(int pin, int v)
 EXPORT void wasm_set_adc(int pin, int v) { if (pin >= 0 && pin < NPINS) adc_value[pin] = v; }
 EXPORT int wasm_get_output(int pin) { return pin >= 0 && pin < NPINS ? out_level[pin] : 0; }
 
+#if CONFIG_SIM_TACHO
+// Inputs that swing by themselves, faster than the host could set them: a
+// fan's tachometer. Each keeps its phase (half periods) when its rate
+// changes
+static struct { double rate, phase; uint64_t at; } tacho[NPINS];
+static double
+tacho_phase(int pin)
+{
+    return tacho[pin].phase
+        + (double)(wasm_clock64() - tacho[pin].at) * tacho[pin].rate;
+}
+EXPORT void
+wasm_set_tacho(int pin, double hz)
+{
+    if (pin < 0 || pin >= NPINS)
+        return;
+    tacho[pin].phase = tacho_phase(pin);
+    tacho[pin].at = wasm_clock64();
+    tacho[pin].rate = 2. * hz / CONFIG_CLOCK_FREQ;
+}
+#endif
+
 struct gpio_out
 gpio_out_setup(uint8_t pin, uint8_t val)
 {
@@ -111,6 +139,12 @@ gpio_out_write(struct gpio_out g, uint8_t val)
     if (IS_VPIN(g.pin)) {
         out_level[g.pin] = val;
         stepglue_vpin_write(g.pin, val);
+        return;
+    }
+#endif
+#if CONFIG_SIM_LIS2DW
+    if (lis2dw_out(g.pin, val)) {
+        out_level[g.pin] = val;
         return;
     }
 #endif
@@ -152,6 +186,15 @@ void gpio_in_reset(struct gpio_in g, int8_t pull_up) { pull[g.pin] = pull_up > 0
 uint8_t
 gpio_in_read(struct gpio_in g)
 {
+#if CONFIG_SIM_LIS2DW
+    int v = lis2dw_in(g.pin);
+    if (v >= 0)
+        return v;
+#endif
+#if CONFIG_SIM_TACHO
+    if (tacho[g.pin].rate)
+        return (uint64_t)tacho_phase(g.pin) & 1;
+#endif
     return in_set[g.pin] ? in_level[g.pin] : pull[g.pin];
 }
 
@@ -182,7 +225,8 @@ uint16_t gpio_adc_read(struct gpio_adc g) { return adc_value[g.pin]; }
 void gpio_adc_cancel_sample(struct gpio_adc g) { (void)g; }
 
 // SPI and I2C: no devices, reads return zeros; on a board that is an
-// ADXL345 (SIM_ADXL345, sim_adxl345.c) its SPI bus has the chip
+// ADXL345 (SIM_ADXL345, sim_adxl345.c) its SPI bus has the chip, and
+// on one with an LDC1612 (SIM_LDC1612, sim_ldc1612.c) its I2C bus
 #if CONFIG_SIM_ADXL345
 #include "sim_adxl345.h"
 #endif
@@ -215,6 +259,9 @@ i2c_setup(uint32_t bus, uint32_t rate, uint8_t addr)
 int
 i2c_write(struct i2c_config config, uint8_t write_len, uint8_t *write)
 {
+#if CONFIG_SIM_LDC1612
+    return ldc1612_i2c_write(config.addr, write_len, write);
+#endif
     (void)config; (void)write_len; (void)write;
     return I2C_BUS_SUCCESS;
 }
@@ -222,6 +269,9 @@ int
 i2c_read(struct i2c_config config, uint8_t reg_len, uint8_t *reg
          , uint8_t read_len, uint8_t *read)
 {
+#if CONFIG_SIM_LDC1612
+    return ldc1612_i2c_read(config.addr, reg_len, reg, read_len, read);
+#endif
     (void)config; (void)reg_len; (void)reg;
     for (int i = 0; i < read_len; i++)
         read[i] = 0;

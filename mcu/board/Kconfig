@@ -53,6 +53,16 @@ config SIM_TMC_ADDR
     int "The TMC2209 drivers' UART address (their MS pins)"
     default 0
 
+config SIM_LDC1612
+    bool "An LDC1612 on the I2C bus (the Sovol M1D's bed probe)"
+    depends on SIM_SPI_I2C
+
+config SIM_LIS2DW
+    bool "A LIS2DW on PB12 to PB15 (the Sovol M1D's toolheads)"
+
+config SIM_TACHO
+    bool "Input pins that swing at a rate the host sets (fans' tachometers)"
+
 config SIM_C5_MOTORS
     bool "Creator 5 main board: Kiln's step glue on simulated power stages"
     select GD32H7_CREATOR5_MOTORS
