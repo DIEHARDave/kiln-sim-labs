@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Klipper's MCU code in WebAssembly: each simulated board's data dictionary
-# against the real board's (Kiln OS firmware/builds/creator5/<version>/):
+# against the real board's (mcu/build.sh knows which):
 # the same commands and responses (with their formats), enumerations and
 # constants. Differences in what klippy can send or receive fail the check;
 # expected differences are listed below with the reason.
 #
-# usage: check_dicts.py <real dict dir> <sim dict dir> [board...]
+# usage: check_dicts.py <real>.dict <sim>.dict
 import json
 import sys
 
-REAL = {"main": "mainboard-stageb", "eboard": "eboard", "heater": "heaterboard"}
 # Constants that differ by design
 EXPECTED_CONFIG = {
     # the simulated serial queue is a byte queue: the window is Klipper's
@@ -56,18 +55,13 @@ def check(real, sim):
 
 
 def main():
-    real_dir, sim_dir = sys.argv[1], sys.argv[2]
-    boards = sys.argv[3:] or list(REAL)
-    failed = False
-    for b in boards:
-        bad, notes = check(load("%s/%s.dict" % (real_dir, REAL[b])),
-                           load("%s/%s.dict" % (sim_dir, b)))
-        print("%s: %s" % (b, "matches the real board" if not bad
-                          else "%d differences" % len(bad)))
-        for line in bad + notes:
-            print(line)
-        failed |= bool(bad)
-    sys.exit(1 if failed else 0)
+    real, sim = sys.argv[1:3]
+    bad, notes = check(load(real), load(sim))
+    print("%s: %s" % (sim.rsplit('/', 1)[-1][:-5], "matches the real board"
+                      if not bad else "%d differences" % len(bad)))
+    for line in bad + notes:
+        print(line)
+    sys.exit(1 if bad else 0)
 
 
 if __name__ == "__main__":

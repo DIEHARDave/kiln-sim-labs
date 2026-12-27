@@ -22,6 +22,8 @@ const QUANTUM = 0.002;
  * @param {import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard} [o.board]  one board, on /dev/kiln
  * @param {{ board: import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard, path: string }[]} [o.boards]  several, each
  *   on its device (the printer's MCUs); they run in lockstep together, a quantum at a time
+ * @param {{ path: string, answer: (line: string) => string }[]} [o.devices]  serial devices that answer
+ *   lines of text at once (the AD5X's bed weighing board)
  * @param {Record<string, Uint8Array>} o.files  path -> contents: the klippy tree under /klippy,
  *   /klippy/chelper/c_helper.so, /home/pyodide/greenlet.py, /home/pyodide/kiln_lockstep.py, the config
  * @param {(s: string) => void} [o.onResponse]  klippy's G-code responses
@@ -35,7 +37,7 @@ const QUANTUM = 0.002;
  *   (webhooks: responses, subscriptions' updates), as Moonraker receives them; with it, klippy
  *   gets one API client on /dev/kiln-api (kiln_lockstep.py) and api() sends it requests
  */
-export async function setupKlippyHost({ py, board, boards, files, onResponse = () => {}, onStatus = () => {}, pace, world, onApi }) {
+export async function setupKlippyHost({ py, board, boards, devices = [], files, onResponse = () => {}, onStatus = () => {}, pace, world, onApi }) {
   boards = boards ?? [{ board, path: '/dev/kiln' }];
   const FS = py.FS;
   for (const [path, data] of Object.entries(files)) {
@@ -72,6 +74,35 @@ export async function setupKlippyHost({ py, board, boards, files, onResponse = (
       poll() { fill(); return POLLOUT | (rxq.length ? POLLIN : 0); },
     });
     FS.mkdev(path, uart);
+  });
+
+  // Devices that answer lines
+  devices.forEach(({ path, answer }, i) => {
+    let out = new Uint8Array(0), line = '';
+    const dev = FS.makedev(64, 30 + i);
+    FS.registerDevice(dev, {
+      open() {}, close() {},
+      read(stream, buffer, offset, length) {
+        if (!out.length) throw new FS.ErrnoError(EAGAIN);
+        const n = Math.min(length, out.length);
+        buffer.set(out.subarray(0, n), offset);
+        out = out.slice(n);
+        return n;
+      },
+      write(stream, buffer, offset, length) {
+        line += new TextDecoder().decode(buffer.subarray(offset, offset + length));
+        let k;
+        while ((k = line.indexOf('\n')) >= 0) {
+          const a = new TextEncoder().encode(answer(line.slice(0, k).trim()));
+          line = line.slice(k + 1);
+          const q = new Uint8Array(out.length + a.length);
+          q.set(out); q.set(a, out.length); out = q;
+        }
+        return length;
+      },
+      poll() { return POLLOUT | (out.length ? POLLIN : 0); },
+    });
+    FS.mkdev(path, dev);
   });
 
   // Klippy's G-code terminal

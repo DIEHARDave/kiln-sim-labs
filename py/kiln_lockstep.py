@@ -75,6 +75,28 @@ class Serial:
             os.close(self.fd)
             self.fd = None
 
+# No threads: one that would only write a log (a plugin's own, Happy
+# Hare's mmu.log) doesn't start, and its lines go nowhere
+import threading
+def _no_thread(self):
+    self._kiln_not_started = True
+threading.Thread.start = _no_thread
+_join = threading.Thread.join
+threading.Thread.join = lambda self, timeout=None: (
+    None if getattr(self, '_kiln_not_started', False)
+    else _join(self, timeout))
+
+# Linux's process limits (the AD5X's ad5x_mlock.py): none in WebAssembly
+try:
+    import resource  # noqa: F401
+except ImportError:
+    def _no_limits(*args):
+        raise OSError("no process limits here")
+    sys.modules['resource'] = types.SimpleNamespace(
+        RLIMIT_MEMLOCK=8, RLIM_INFINITY=-1, RUSAGE_SELF=0,
+        getrlimit=_no_limits, setrlimit=_no_limits, getrusage=_no_limits,
+        error=OSError)
+
 sys.modules['serial'] = types.SimpleNamespace(
     Serial=Serial, SerialException=SerialException)
 
@@ -335,10 +357,13 @@ def run(config_file):
     start_args = {'config_file': config_file, 'start_reason': 'startup',
                   'gcode_fd': gcode_fd, 'software_version': 'kiln-sim',
                   'cpu_info': 'Pyodide', 'device': 'browser',
-                  'linux_version': '?'}
+                  'linux_version': '?',
+                  # as klippy's -l: plugins put their own logs beside it
+                  'log_file': '/home/klipper/printer_data/logs/klippy.log'}
     while True:
         r = LockstepReactor()
         printer = klippy.Printer(r, None, start_args)
+        klippy.kiln_printer = printer   # for tests to look inside
         _publish_status(printer)
         if api_fd is not None:
             _connect_api(printer, api_fd)

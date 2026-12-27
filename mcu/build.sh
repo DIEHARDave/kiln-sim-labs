@@ -12,7 +12,8 @@
 # (mcu/check_dicts.py compares them).
 #
 # usage: [KILN=<Kiln OS checkout>] mcu/build.sh [board...]
-#   boards: main eboard heater (default: all). KILN defaults to
+#   boards: main eboard heater (the Creator 5's, default: all three), ad5x-main
+#   ad5x-eboard ad5x-ifs (the AD5X's). KILN defaults to
 #   ~/workspace/kiln-c5-dl: firmware/builds/klipper-mainline (its patched
 #   Klipper tree, never written to: linked into build/mcu/<board>/tree),
 #   klipper/mcu-configs, klipper/creator5/motor, firmware/builds/creator5,
@@ -32,8 +33,14 @@ DICTS=$KILN/firmware/builds/creator5/$(git -C "$KLIPPER" describe --tags --alway
 DEST=$HERE/../src/mcu/wasm
 BOARDS=("$@")
 [ ${#BOARDS[@]} -gt 0 ] || BOARDS=(main eboard heater)
-declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard)
+declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard
+    [ad5x-main]=ad5x-mainboard [ad5x-eboard]=ad5x-eboard [ad5x-ifs]=ad5x-ifs)
 declare -A DICT=([main]=mainboard-stageb [eboard]=eboard [heater]=heaterboard)
+# The AD5X's dictionaries: the ones Kiln keeps of what the printers run
+AD5X_DICTS=$KILN/klipper/mcu-dicts
+declare -A DICT_FILE=([ad5x-main]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/mainboard.dict
+    [ad5x-eboard]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/eboard.dict
+    [ad5x-ifs]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED_IFS")/ifs.dict)
 mkdir -p "$DEST"
 
 # One board's WebAssembly module from its native build's sources: board,
@@ -113,7 +120,7 @@ link_variant() {
 build_board() {
     local b=$1 W=$HERE/../build/mcu/$1
     local kconf=$KILN/klipper/mcu-configs/${KCONF[$b]}.mainline.config
-    local dict=$DICTS/${DICT[$b]}.dict
+    local dict=${DICT_FILE[$b]:-$DICTS/${DICT[$b]:-}.dict}
     rm -rf "${W:?}"
     mkdir -p "$W/tree"
     (cd "$KLIPPER" && git ls-files) | while read -r f; do
@@ -186,7 +193,7 @@ build_board() {
     local names=("$b") n
     [ "$b" = main ] && names+=("$b-foc")
     for n in "${names[@]}"; do
-        echo "$n: Kiln $(git -C "$KILN" rev-parse --short HEAD), Klipper $(git -C "$KLIPPER" describe --always --tags 2>/dev/null), real dict $(basename "$DICTS")/${DICT[$b]}.dict, emcc $(emcc --version | head -1 | sed 's/.*) //')"
+        echo "$n: Kiln $(git -C "$KILN" rev-parse --short HEAD), Klipper $(git -C "$KLIPPER" describe --always --tags 2>/dev/null), real dict $(basename "$(dirname "$dict")")/$(basename "$dict"), emcc $(emcc --version | head -1 | sed 's/.*) //')"
     done >> "$DEST/BUILD.txt.new"
 }
 
@@ -196,10 +203,12 @@ for b in "${BOARDS[@]}"; do
     build_board "$b"
 done
 # the boards not rebuilt keep their lines
-for b in main main-foc eboard heater; do
+for b in main main-foc eboard heater ad5x-main ad5x-eboard ad5x-ifs; do
     grep -q "^$b: " "$DEST/BUILD.txt.new" || grep "^$b: " "$DEST/BUILD.txt" >> "$DEST/BUILD.txt.new" 2>/dev/null || true
 done
 sort -o "$DEST/BUILD.txt" "$DEST/BUILD.txt.new"
 rm -f "$DEST/BUILD.txt.new"
-python3 "$HERE/check_dicts.py" "$DICTS" "$DEST" "${BOARDS[@]}"
+for b in "${BOARDS[@]}"; do
+    python3 "$HERE/check_dicts.py" "${DICT_FILE[$b]:-$DICTS/${DICT[$b]:-}.dict}" "$DEST/$b.dict"
+done
 ls -la "$DEST"

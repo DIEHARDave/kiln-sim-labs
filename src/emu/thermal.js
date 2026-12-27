@@ -50,7 +50,7 @@ export function ntcLevel(tempC) {
  * Two nodes: the heater in a block (c1) that loses heat to the air
  * (loss) and warms the thermistor (c2) through `coupling`.
  */
-class Node2 {
+export class Node2 {
   constructor({ watts, c1, c2, coupling, loss }) {
     Object.assign(this, { watts, c1, c2, coupling, loss });
     this.block = AMBIENT_C;
@@ -72,7 +72,7 @@ class Node2 {
 // fitted to Kiln OS's PID values for the real hotend (pid_Kp 24.142,
 // Ki 4.299, Kd 33.895): a 10.6 s relay period; Kiln's PID reaches 199 C
 // from 25 C in about 27 s, 4.5 C over, within 1 C from about 40 s
-const HOTEND = { watts: 76.8, c1: 5.33, c2: 2.43, coupling: 0.526, loss: 0.189 };
+export const HOTEND = { watts: 76.8, c1: 5.33, c2: 2.43, coupling: 0.526, loss: 0.189 };
 // The bed, fit to the Creator 5 Pro's own klippy logs (heater_bed's
 // temperature and PWM each second, two heat-ups to 85 C, 2026-12-16/18):
 // 23.6 to 84 C in 142 s at full power, about 0.5 C/s at first; the fit
