@@ -55,7 +55,8 @@ export async function setupKlippyHost({ py, board, boards, files, onResponse = (
   }
 
   // Each board's UART. What a board sends while klippy has its port closed
-  // is lost, as on a UART nobody reads (a board with bytes waiting parks)
+  // is lost, as on a UART nobody reads (the U1's toolheads talk before
+  // klippy opens them, and a board with bytes waiting parks)
   const opened = boards.map(() => 0);
   const ports = []; // the USB boards'
   boards.forEach(({ board: bd, path, usb }, i) => {

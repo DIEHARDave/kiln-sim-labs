@@ -78,6 +78,11 @@ class Serial:
 sys.modules['serial'] = types.SimpleNamespace(
     Serial=Serial, SerialException=SerialException)
 
+# a bundle's own setup before klippy loads (the U1's: py/u1/pyodide/kiln_bundle.py)
+try:
+    import kiln_bundle
+except ImportError:
+    pass
 import util, reactor, serialhdl, klippy
 util.clear_hupcl = lambda fd: None
 
@@ -86,7 +91,7 @@ util.clear_hupcl = lambda fd: None
 try:
     import extras.aio_executor as aio_executor
 except ImportError:
-    aio_executor = None     # an older klippy (Sovol's M1D) has none
+    aio_executor = None     # an older klippy (Sovol's M1D, Snapmaker's U1) has none
 if aio_executor is not None:
     class InlineExecutor(aio_executor.Executor):
         def __init__(self, reactor, thread_name=""):
@@ -202,7 +207,7 @@ class _Charge:
 ######################################################################
 
 class _LockstepPoll:
-    # An older reactor (Sovol's M1D) has no _check_fd_activity: its
+    # An older reactor (Sovol's M1D, Snapmaker's U1) has no _check_fd_activity: its
     # dispatch loop calls poll() itself. This poll object routes that call
     # through the reactor's lockstep wait.
     def __init__(self, reactor_, poll):
@@ -332,7 +337,11 @@ def _start_session(self, serial_dev, serial_fd_type=b'u', client_id=0,
     self.serial_dev = serial_dev
     self.serialqueue = self.ffi_main.gc(
         self.ffi_lib.serialqueue_alloc(serial_dev.fileno(), serial_fd_type,
-                                       client_id, self.sq_name),
+                                       client_id,
+                                       # a name only on newer Klipper (not
+                                       # Snapmaker's U1)
+                                       *((self.sq_name,) if hasattr(self, 'sq_name')
+                                         else ())),
         self.ffi_lib.serialqueue_free)
     self.kiln_response = self.ffi_main.new('struct pull_queue_message *')
     self.reactor.serial_readers.append(self)
@@ -404,7 +413,7 @@ def _disconnect(self):
         self.serial_dev.close()
         self.serial_dev = None
     # Abort any waiting commands and then restore ability to wait
-    # (an older klippy, as Sovol's, only completes the notifications)
+    # (an older klippy, as Sovol's or Snapmaker's, only completes the notifications)
     if hasattr(self, 'abort_wait_acks'):
         self.abort_wait_acks()
         self.pending_notifications.clear()
