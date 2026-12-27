@@ -8,9 +8,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git libsodium23 curl iproute2 && \
     rm -rf /var/lib/apt/lists/*
 
-ARG MOONRAKER_REF=master
-RUN git clone --depth 1 --branch "$MOONRAKER_REF" \
-        https://github.com/Arksine/moonraker /opt/moonraker && \
+# the commit Kiln OS ships
+ARG MOONRAKER_REF=a07e982a14f77f0bedc15d991df6494abdcf191d
+RUN git init -q /opt/moonraker && cd /opt/moonraker && \
+    git fetch -q --depth 1 https://github.com/Arksine/moonraker "$MOONRAKER_REF" && \
+    git checkout -q FETCH_HEAD && \
     pip install --no-cache-dir -r /opt/moonraker/scripts/moonraker-requirements.txt
 
 COPY bridge.py origins.py entrypoint.sh moonraker.conf /opt/kiln/
