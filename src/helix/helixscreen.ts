@@ -13,7 +13,7 @@
 
 import type { KlipperSession } from '../emu/klippersession';
 import { DEVICES, type KlipperPrinter, type SimDevice } from '../emu/device';
-import { calibrationCube, spiralVase } from '../sim/samples';
+import { calibrationCube, forPrinter, spiralVase } from '../sim/samples';
 
 export interface HelixScreen {
   /** Stop drawing and talking to the printer (the page keeps the module) */
@@ -66,8 +66,8 @@ let started = false;
 
 // Where each printer's build keeps its settings (a browser database each),
 // and what its files are called next to the other's (py/stage_helix.sh)
-const HOME = { creator5pro: '/data/helixscreen', ad5x: '/data/helixscreen-ad5x' };
-const SUFFIX = { creator5pro: '', ad5x: '-ad5x' };
+const HOME = { creator5pro: '/data/helixscreen', ad5x: '/data/helixscreen-ad5x', m1d: '/data/helixscreen-m1d' };
+const SUFFIX = { creator5pro: '', ad5x: '-ad5x', m1d: '-m1d' };
 
 /**
  * HelixScreen's config directory kept in the browser's IndexedDB: settings,
@@ -123,7 +123,8 @@ function simHost(FS: any, device: SimDevice) {
   };
   put('/proc/device-tree/compatible', device.compatible);
   put('/proc/device-tree/model', `${device.name}\0`);
-  put('/proc/cpuinfo', `system type\t\t: X2600\nmachine\t\t\t: ${device.name}\nprocessor\t\t: 0\ncpu model\t\t: Ingenic XBurst V0.0  FPU V0.0\nBogoMIPS\t\t: 1196.85\n\nprocessor\t\t: 1\ncpu model\t\t: Ingenic XBurst V0.0  FPU V0.0\nBogoMIPS\t\t: 1196.85\n`);
+  if (device.id === 'm1d') put('/proc/cpuinfo', `${[0, 1, 2, 3].map((i) => `processor\t: ${i}\nBogoMIPS\t: 48.00\nCPU implementer\t: 0x41\nCPU part\t: 0xd03\n`).join('\n')}\nHardware\t: sun50iw9\n`);
+  else put('/proc/cpuinfo', `system type\t\t: X2600\nmachine\t\t\t: ${device.name}\nprocessor\t\t: 0\ncpu model\t\t: Ingenic XBurst V0.0  FPU V0.0\nBogoMIPS\t\t: 1196.85\n\nprocessor\t\t: 1\ncpu model\t\t: Ingenic XBurst V0.0  FPU V0.0\nBogoMIPS\t\t: 1196.85\n`);
   put('/proc/cmdline', 'console=ttyS3,115200 mem=256M rootwait\n');
   put('/proc/uptime', `${BOOTED_AGO}.00 ${BOOTED_AGO}.00\n`);
   put('/sys/block/mmcblk0/size', '15269888\n');
@@ -132,9 +133,9 @@ function simHost(FS: any, device: SimDevice) {
   put('/sys/block/mmcblk0/device/manfid', '0x000015\n');
   // the stick: sliced files the printer can copy and print
   const [cx, cy] = device.center;
-  put('/media/usb0/usb_cube_15mm.gcode', calibrationCube(cx, cy, 15, 15));
-  put('/media/usb0/usb_vase.gcode', spiralVase(cx, cy, 20, 30));
-  put('/media/usb0/projects/usb_cube_10mm.gcode', calibrationCube(cx, cy, 10, 3));
+  put('/media/usb0/usb_cube_15mm.gcode', forPrinter(device.id, calibrationCube(cx, cy, 15, 15)));
+  put('/media/usb0/usb_vase.gcode', forPrinter(device.id, spiralVase(cx, cy, 20, 30)));
+  put('/media/usb0/projects/usb_cube_10mm.gcode', forPrinter(device.id, calibrationCube(cx, cy, 10, 3)));
 }
 
 /**

@@ -1,13 +1,11 @@
-// The emulated Sovol M1D for the page. Its boards and klippy run only on the
-// server (server/native/m1drun.sh); this follows the trail of their motors
-// (kiln_m1d.py GET /path, /m1d-native/ on the page's server): both heads
-// where the boards' steps put them, played back a moment late so the motion
-// is smooth between polls, and the lines each head lays.
+// The Sovol M1D for the page. Its world (m1dworld.js, in the Klipper
+// engine's worker) says where its motors have been; this follows that trail:
+// both heads where the boards' steps put them, played back a moment late so
+// the motion is smooth between posts, and the lines each head lays.
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import type { Status } from '../sim/moonraker';
-import type { PrinterProfile } from '../sim/profiles';
 import { EmulatedDelta } from './emudelta';
 
 type Vec4 = [number, number, number, number];
@@ -25,7 +23,7 @@ export interface M1dState {
   temps: number[];         // T0-T6's nozzles (C)
 }
 
-/** GET /path */
+/** The trail since the last one, and where everything is (M1dWorld.takeTrail()) */
 export interface M1dPath {
   n: number;
   time: number;
@@ -34,8 +32,7 @@ export interface M1dPath {
     boards?: Record<string, boolean>; air?: number };
 }
 
-const POLL_MS = 200;
-const LATE_S = 0.5;            // how far behind the boards the view plays
+const LATE_S = 0.15;           // how far behind the boards the view plays, wall time
 const LIFT_WORK = -2.6;        // T0's lift with its nozzle down to work
 // a line is laid when the filament has advanced and the nozzle moved this far
 const LAY_MIN_E_MM = 0.002, LAY_MIN_XY_MM = 0.25;
@@ -47,44 +44,36 @@ interface Run { tool: number; from: Vec3; to: Vec3; t: number }
 
 export class EmulatedM1d extends EmulatedDelta {
   m1d: M1dState | null = null;
-  /** the last answer's state (the lanes, the docks), for the page's card */
+  /** the last post's state (the lanes, the docks), for the page's card */
   onState: (s: M1dPath['state']) => void = () => {};
-  /** the control port answers */
-  up = false;
   /** how many of its boards have their cable in */
   boards = 7;
-  private next: number | null = null;   // the next sample to ask for
+  private next: number | null = null;   // samples so far
   private queue: M1dSample[] = [];
   private at: M1dSample | null = null;  // the last sample played
-  private end = 0;                      // the boards' time at the last answer
+  private end = 0;                      // the boards' time at the last post
+  private wall = 0;                     // the page's then
+  private rate = 1;                     // printer seconds a wall second, lately
+  private ran = 0;
+  private took = 0;
   private world: M1dPath['state'] | null = null;
   private temps: number[] = Array(7).fill(0);
   private from: (Vec4 | null)[] = [null, null];  // each head: x, y, z, e laid up to
   private run: (Run | null)[] = [null, null];    // each head: the line being laid
   private speed = { v: 0, dir: [1, 0, 0, 0] as Vec4 };
 
-  constructor(profile: PrinterProfile, private base: string) {
-    super(profile);
-  }
-
-  start(): void {
-    const poll = async () => {
-      try {
-        const r = await fetch(`${this.base}path${this.next === null ? '' : `?since=${this.next}`}`,
-          { cache: 'no-store', signal: AbortSignal.timeout(5000) });
-        if (!r.ok) throw new Error(String(r.status));
-        this.take(await r.json() as M1dPath);
-        this.up = true;
-      } catch {
-        this.up = false;
-      }
-      setTimeout(() => void poll(), this.up ? POLL_MS : 2000);
-    };
-    void poll();
-  }
-
-  /** An answer of the control port */
+  /** A post of the world's */
   take(p: M1dPath): void {
+    const wall = performance.now(), dt = (wall - this.wall) / 1000;
+    if (dt > 0.02) {
+      if (dt < 1) {
+        // (over about the last second: single posts come unevenly)
+        this.ran = this.ran * 0.95 + Math.max(0, p.time - this.end);
+        this.took = this.took * 0.95 + dt;
+        this.rate = this.ran / this.took;
+      }
+      this.wall = wall;
+    }
     // the printer started over: its clock and its trail did too
     if (p.time < this.end || (this.next !== null && p.n < this.next)) {
       this.queue = [];
@@ -105,11 +94,11 @@ export class EmulatedM1d extends EmulatedDelta {
   /** On by dt seconds of the page's time */
   advance(dt: number): void {
     if (!this.world) return;
-    const late = this.end - LATE_S;
-    // far off (the first answer, a tab that slept): there at once; else the
-    // clock leans toward LATE_S behind
-    if (Math.abs(late - this.time) > 2) this.time = Math.max(this.at?.[0] ?? 0, late);
-    else this.time = Math.min(this.end, this.time + dt * Math.max(0, 1 + (late - this.time)));
+    const pace = Math.max(1, this.rate), late = this.end - LATE_S * pace;
+    // far off (the first post, a tab that slept): there at once; else the
+    // clock runs at the printer's pace, leaning toward LATE_S behind
+    if (Math.abs(late - this.time) > 2 * pace) this.time = Math.max(this.at?.[0] ?? 0, late);
+    else this.time = Math.min(this.end, this.time + dt * Math.max(0, this.rate + (late - this.time)));
     const was = this.m1d && [this.m1d.x, this.m1d.x1, this.m1d.y, this.m1d.z];
     let i = 0;
     while (i < this.queue.length && (!this.at || this.queue[i][0] <= this.time)) this.play(this.queue[i++]);

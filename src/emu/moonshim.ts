@@ -11,7 +11,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import type { SimDevice } from './device.ts';
-import { MoonStore, ROOTS, type Json, type StoreClient } from './moonstore.ts';
+import { MoonStore, type Json, type StoreClient } from './moonstore.ts';
 
 type Rpc = { jsonrpc?: string; id?: number | string; method: string; params?: Json };
 
@@ -97,7 +97,7 @@ export class MoonShim implements StoreClient {
   }
 
   private path(root: string, rel = ''): string {
-    const base = ROOTS[root];
+    const base = this.store.roots[root];
     if (!base) throw new RpcError(400, `Invalid root path (${root})`);
     const clean = rel.replace(/^\/+/, '');
     if (clean.split('/').includes('..')) throw new RpcError(403, 'Access outside the root');
@@ -147,7 +147,7 @@ export class MoonShim implements StoreClient {
     const verb = method.toUpperCase();
     try {
       // the files themselves
-      if (parts[0] === 'server' && parts[1] === 'files' && parts[2] && parts[2] in ROOTS && parts.length > 3) {
+      if (parts[0] === 'server' && parts[1] === 'files' && parts[2] && parts[2] in this.store.roots && parts.length > 3) {
         const abs = this.path(parts[2], parts.slice(3).join('/'));
         if (verb === 'GET') {
           let data: Uint8Array;
@@ -213,7 +213,7 @@ export class MoonShim implements StoreClient {
           components: ['klippy_connection', 'application', 'websockets', 'database', 'file_manager', 'machine',
                        'data_store', 'history', 'job_state', 'proc_stats', 'job_queue', 'update_manager', 'webcam',
                        'power', 'announcements', 'kiln_os', 'spoolman'],
-          failed_components: [], registered_directories: Object.keys(ROOTS), warnings: [],
+          failed_components: [], registered_directories: Object.keys(this.store.roots), warnings: [],
           websocket_count: store.clients.size, moonraker_version: VERSION, missing_klippy_requirements: [],
           api_version: [1, 5, 0], api_version_string: '1.5.0',
         };
@@ -282,7 +282,7 @@ export class MoonShim implements StoreClient {
 
       // Files
       case 'server.files.roots':
-        return Object.entries(ROOTS).map(([name, path]) => ({ name, path, permissions: name === 'logs' ? 'r' : 'rw' }));
+        return Object.entries(this.store.roots).map(([name, path]) => ({ name, path, permissions: name === 'logs' ? 'r' : 'rw' }));
       case 'server.files.list': {
         const root = String(p.root ?? 'gcodes');
         const out: Json[] = [];
@@ -483,6 +483,8 @@ export class MoonShim implements StoreClient {
 
       // Kiln OS (its kiln_os component)
       case 'machine.kiln_os.info':
+        // (its component isn't on another maker's system)
+        if (store.device.os.id !== 'kiln') throw new RpcError(-32601, `Method not found: ${method}`);
         // Kiln's _handle_info (moonraker/components/kiln_os.py):
         // the features the sim backs (no plugins or lanes until its config
         // has kiln_plugins / kiln_lanes)
@@ -561,17 +563,19 @@ export class MoonShim implements StoreClient {
   }
 }
 
-// The printer's host as Moonraker describes it (both printers' boards are
-// an Ingenic X2600), its network made up (the sim has none of its own):
+// The printer's host as Moonraker describes it, its network made up (the sim has none of its own):
 // Wi-Fi with a private address
 const systemInfo = (device: SimDevice) => ({
   cpu_info: {
-    cpu_count: 2, bits: '32bit', processor: 'mips', cpu_desc: 'Ingenic X2600 (simulated)',
+    cpu_count: device.cpu.count, bits: device.cpu.bits, processor: device.cpu.processor, cpu_desc: device.cpu.desc,
     serial_number: 'KILNSIM0001', hardware_desc: device.name, model: `${device.model} (kiln-sim)`,
-    total_memory: 1048576, memory_units: 'kB',
+    total_memory: device.cpu.memory, memory_units: 'kB',
   },
   sd_info: {},
-  distribution: { name: 'Kiln OS (simulated)', id: 'kiln', version: '1.3', version_parts: { major: '1', minor: '3', build_number: '' }, like: 'buildroot', codename: '' },
+  distribution: {
+    name: device.os.name, id: device.os.id, version: device.os.version, like: device.os.like, codename: device.os.codename,
+    version_parts: { major: device.os.version.split('.')[0], minor: device.os.version.split('.')[1] ?? '', build_number: '' },
+  },
   available_services: ['klipper', 'moonraker'],
   instance_ids: { moonraker: 'moonraker', klipper: 'klipper' },
   service_state: {

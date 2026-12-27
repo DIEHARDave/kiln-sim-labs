@@ -1,20 +1,7 @@
 wasm: the Kiln printer as an option (-DKILN_PRINTER=ad5x)
 
---- a/wasm/CMakeLists.txt	2026-12-27 01:24:20.937164561 -0700
-+++ b/wasm/CMakeLists.txt	2026-12-27 01:24:20.937164561 -0700
-@@ -2,9 +2,9 @@
- #
- # HelixScreen in WebAssembly, for kiln-sim (the Kiln printer simulator):
- # cmake/helix_app.cmake builds what the Android and iOS apps build, and this
--# file adds the browser's part. Single-threaded (GitHub Pages can't send the
--# headers SharedArrayBuffer needs), JSPI for the main loop's waits (wasm
--# exceptions rule out Asyncify). Configure with
-+# file adds the browser's part: pthreads on Web Workers (the page is
-+# cross-origin isolated), JSPI for the main loop's waits (wasm exceptions rule
-+# out Asyncify). Configure with
- #   source ~/.local/emsdk/emsdk_env.sh
- #   emcmake cmake -S wasm -B build/wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
- 
+--- a/wasm/CMakeLists.txt
++++ b/wasm/CMakeLists.txt
 @@ -49,10 +49,13 @@
  # unused shared target would write the same libyuv.a as the static one
  set_target_properties(yuv_shared PROPERTIES OUTPUT_NAME yuv_shared_unused)
@@ -30,29 +17,7 @@ wasm: the Kiln printer as an option (-DKILN_PRINTER=ad5x)
      HELIX_BINARY_VARIANT="wasm"
      HELIX_HAS_TIMELAPSE_VIEWER=0
      HELIX_HAS_PLUGINS=0
-@@ -60,6 +63,13 @@
- target_compile_definitions(lvgl PRIVATE HELIX_PLATFORM_WASM)
- target_compile_options(main PRIVATE -sUSE_ZLIB=1)
- target_sources(main PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wasm_stubs.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/wasm_ws_client.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/wasm_http.cpp")
-+# The printer's Wi-Fi and USB stick in the browser are HelixScreen's own mock
-+# backends (wifi_backend.cpp and usb_backend.cpp pick them under
-+# HELIX_PLATFORM_WASM); helix_app.cmake leaves mocks out of Release builds
-+target_sources(main PRIVATE
-+    "${PROJECT_ROOT}/src/network/wifi_backend_mock.cpp"
-+    "${PROJECT_ROOT}/src/platform/usb/usb_backend_mock.cpp"
-+)
- # wasm_ws_client.h: MoonrakerClient's transport, included from include/ and src/
- target_include_directories(main PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
- 
-@@ -73,6 +83,7 @@
-     -sSTACK_SIZE=1MB
-     -sUSE_ZLIB=1
-     -sFORCE_FILESYSTEM=1
-+    -lidbfs.js
-     -sMODULARIZE=1
-     -sEXPORT_ES6=1
-     -sEXPORT_NAME=createHelixScreen
-@@ -83,4 +94,11 @@
+@@ -91,4 +94,11 @@
      -sINVOKE_RUN=0
      -sEXIT_RUNTIME=0
  )

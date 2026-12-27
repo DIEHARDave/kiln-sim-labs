@@ -36,6 +36,8 @@ export interface KlipperSession {
   setPaused(paused: boolean): void;
   /** Charge klippy's work to the printer's clock as on this host ('t1', 'v400'), or not */
   setHost(host: string | null): void;
+  /** A change made by hand on the Peripherals card (the M1D: m1dworld.js, set()) */
+  setWorld(change: Record<string, unknown>): void;
   /** Pull the plug: the disk as it is (the session is dead after) */
   powerOff(): Promise<DiskFiles>;
   /** HelixScreen's WebSocket to Moonraker (moonshim.ts in the worker) */
@@ -87,6 +89,7 @@ export function startKlipperSession(o: KlipperSessionOptions): KlipperSession {
     setSpeed: (speed) => send({ kind: 'speed', speed }),
     setPaused: (paused) => send({ kind: 'pause', paused }),
     setHost: (host) => send({ kind: 'host', host }),
+    setWorld: (change) => send({ kind: 'world-set', change }),
     powerOff: () => new Promise((resolve) => {
       onDisk = (files) => { worker.terminate(); resolve(files); };
       send({ kind: 'power-off' });

@@ -534,12 +534,48 @@ shift=0,align=off,sleep=on` on a pty, and klippy on the main board's
 clock (`KILN_VCLOCK=<main board's file>`); the X switch has no host
 there (home X in the page, or `SET_KINEMATIC_POSITION`).
 
-### The Sovol M1D, not running yet
+### The Sovol M1D
 
-Its seven boards (`qemu/hw/arm/kiln_m1d.c`), its 3D model and the page's
-side of it are here, but the picker doesn't have it: what runs its boards and
-Sovol's own programs on the host (`server/native/` and `py/native/` in #5)
-needs a sandbox first.
+The M1D (`?printer=m1d`) runs in the tab like the Creator 5 and the AD5X:
+Klipper's own MCU code in WebAssembly, klippy in Pyodide, in lockstep. It
+isn't on Kiln OS: both are Sovol's fork, with Sovol's config, and neither is
+in this repository or on kilnos.org. They come from a backup of your own
+printer and stay on your computer (`public/m1d/`, git-ignored):
+
+    ssh sovol@PRINTER sudo tar cz -C / --one-file-system . > m1d.tar.gz
+    py/stage.sh && py/m1d/stage_m1d.sh m1d.tar.gz
+
+`py/m1d/stage_m1d.sh` takes `~/klipper` and the printer's config out of it,
+builds the boards (docker with Emscripten; `arm-none-eabi-gcc` for the real
+builds' dictionaries) and packs klippy. Add-ons put on the printer since are
+left out. Without the files the page says what is missing.
+
+Its seven boards are three builds: the USB-to-CAN bridge and the motion
+board (STM32F407) and five STM32F103s, two of them the toolheads. They sit
+on a CAN bus (`src/emu/canbus.js`) and run Klipper's own `canserial.c`; their
+ids on it are the ones Sovol builds into every M1D. The F103's chips the
+printer needs are in the board layer: the bed probe's LDC1612, the LIS2DW
+accelerometers, the fans' tachometers.
+
+Around them (`src/emu/m1dworld.js`): the two heads on the gantry and its
+four Z motors, the endstops, the bed under the eddy coil, the six docks and
+the lock that takes a nozzle along, the calibration switch, the feeder's six
+channels, the heaters and the fans. The Peripherals card has the filaments,
+the nozzles in their docks, and the two boards the printer does without: the
+chamber heater (out, on a new one) and the feeder.
+
+`node --experimental-wasm-jspi mcu/test/m1d.mjs` homes it, levels the
+gantry, changes nozzles and loads a filament without the page
+(`npm run test:m1d`; it needs the staged files).
+
+Its touchscreen is upstream HelixScreen, which knows the printer
+(`PRINTER=m1d helix/build.sh`, `PRINTER=m1d py/stage_helix.sh`).
+
+Not here: Sovol's own touchscreen program, and its nozzle calibration by
+camera. The bus carries every frame at once and in order: no arbitration, no
+errors. The heaters' powers and masses, how far the filaments run and what
+turns the lock are estimates. The same boards for QEMU are in
+`qemu/hw/arm/kiln_m1d.c`; nothing here starts them.
 
 ### The Snapmaker U1
 

@@ -2,7 +2,8 @@
 
 The page's touchscreen (the default; `?screen=sim` shows the sim's own) is
 Kiln OS's HelixScreen, the program on the printers' touchscreens, built for WebAssembly:
-once for the Creator 5, once for the AD5X (its patches and its option differ). It talks
+once for the Creator 5, once for the AD5X (its patches and its option differ). The Sovol
+M1D, which runs no Kiln OS, has upstream's (`PRINTER=m1d`). It talks
 to the simulated printer's Moonraker (`src/emu/moonshim.ts`), which answers
 from Kiln OS's klippy running in the same page.
 
@@ -23,6 +24,9 @@ HelixScreen is GPLv3. The build comes from these public sources (`SOURCES`):
      a browser;
    - libhv's HTTP requests answered by the page (REST, files, thumbnails);
    - a fix to LVGL's SDL mouse wheel on Emscripten.
+
+For the M1D: upstream at `HELIX_VERSION_M1D`, the first version that reads its
+feeder, without 2; `patches/m1d/` has what the port needs changed there.
 
 `build.sh` does all of it from a clean checkout, with emsdk at the version in
 `EMSDK_VERSION`.

@@ -1,0 +1,20 @@
+{
+  "active_printer_id": "default",
+  "dark_mode": true,
+  "printers": {
+    "default": {
+      "printer_name": "Sovol M1D",
+      "type": "Sovol M1D",
+      "moonraker_host": "127.0.0.1",
+      "moonraker_port": 7125,
+      "heaters": {
+        "bed": "heater_bed",
+        "hotend": "extruder"
+      },
+      "temp_sensors": {
+        "bed": "heater_bed",
+        "hotend": "extruder"
+      }
+    }
+  }
+}

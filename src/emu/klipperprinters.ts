@@ -6,7 +6,10 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import type { WasmBoard } from './wasmboard.js';
+import type { CanBus } from './canbus.js';
 import type { KlipperPrinter } from './device.ts';
+import type { M1dPath } from './m1dfollow';
+import { M1D_BOARDS } from './m1dworld.js';
 import c5Zip from '../kiln/klippy.zip?url';
 import c5MainWasm from '../mcu/wasm/main.wasm?url';
 import c5FocWasm from '../mcu/wasm/main-foc.wasm?url';
@@ -19,8 +22,10 @@ import adIfsWasm from '../mcu/wasm/ad5x-ifs.wasm?url';
 
 export interface BoardFiles {
   name: string;
-  /** klippy's device for it (the config's serial:) */
-  path: string;
+  /** klippy's device for it (the config's serial:); without one it is on the CAN bus */
+  path?: string;
+  /** its id on the CAN bus (the config's canbus_uuid:) */
+  uuid?: string;
   load: () => Promise<{ default: unknown }>;
   dict: () => Promise<{ default: string }>;
   wasm: string;
@@ -46,16 +51,34 @@ export interface World {
   events(): number[][];
   tool(): number;
   filaments?(): Filaments;
+  /** the M1D: where its two heads have been since the last call, its docks and lanes */
+  m1d?(): M1dPath;
+  /** a change made by hand on the page's Peripherals card (the M1D) */
+  set?(change: Record<string, unknown>): void;
+  /** what a power cut leaves as it is, for the next start's `kept` */
+  keep?(): unknown;
 }
 
 export interface KlipperPrinterSetup {
+  /** klippy, its config and what they need, unpacked at / */
   zip: string;
+  /** klippy's config, and where its virtual_sdcard looks */
+  config: string;
+  gcodes: string;
+  /** Pyodide packages its klippy imports beyond cffi and jinja2 */
+  packages?: string[];
+  /** What to do about its files, when they aren't here (null: they are) */
+  missing?: () => Promise<string | null>;
   boards: (motors: 'demo' | 'foc') => BoardFiles[];
-  world: (boards: WasmBoard[], plantModel: boolean) => Promise<{ world: World; devices?: { path: string; answer(line: string): string }[] }>;
+  world: (boards: WasmBoard[], plantModel: boolean, kept?: unknown) => Promise<{ world: World; can?: CanBus; devices?: { path: string; answer(line: string): string }[] }>;
 }
+
+// where Kiln OS's image has them (py/stage_kiln.sh)
+const KILN = { config: '/home/klipper/printer_data/config/printer.cfg', gcodes: '/home/klipper/printer_data/gcodes' };
 
 const creator5pro: KlipperPrinterSetup = {
   zip: c5Zip,
+  ...KILN,
   // the main board: demo (Kiln's glue on ideal motors, the default) or foc
   // (SimpleFOC, stage C, the motor plant: mcu/build.sh)
   boards: (motors) => [
@@ -81,6 +104,7 @@ const creator5pro: KlipperPrinterSetup = {
 
 const ad5x: KlipperPrinterSetup = {
   zip: adZip,
+  ...KILN,
   boards: () => [
     { name: 'ad5x-main', path: '/dev/ttyS2', load: () => import('../mcu/wasm/ad5x-main.mjs'), wasm: adMainWasm, dict: () => import('../mcu/wasm/ad5x-main.dict?raw') },
     { name: 'ad5x-eboard', path: '/dev/ttyS5', load: () => import('../mcu/wasm/ad5x-eboard.mjs'), wasm: adEboardWasm, dict: () => import('../mcu/wasm/ad5x-eboard.dict?raw') },
@@ -100,4 +124,45 @@ const ad5x: KlipperPrinterSetup = {
   },
 };
 
-export const KLIPPER_PRINTERS: Record<KlipperPrinter, KlipperPrinterSetup> = { creator5pro, ad5x };
+// The Sovol M1D on Sovol's own Klipper: nothing of it is in this repository
+// or on kilnos.org. py/m1d/stage_m1d.sh makes public/m1d/ from a backup of
+// the owner's printer, so its files are fetched by name, not imported. Its
+// seven boards are three builds, on a CAN bus
+const M1D_FILES = new URL(`${import.meta.env.BASE_URL}m1d/`, self.location.origin).href;
+const m1d: KlipperPrinterSetup = {
+  zip: `${M1D_FILES}klippy.zip`,
+  config: '/home/sovol/printer_data/config/printer.cfg',
+  gcodes: '/home/sovol/printer_data/gcodes',
+  packages: ['numpy'],
+  async missing() {
+    // (a dev server answers a file it hasn't got with the page itself)
+    const r = await fetch(`${M1D_FILES}BUILD.txt`, { cache: 'no-store' }).catch(() => null);
+    if (r?.ok && (await r.text()).startsWith('m1d-')) return null;
+    return "the M1D runs Sovol's own Klipper, which the simulator doesn't come with. "
+      + 'py/m1d/stage_m1d.sh takes it from a backup of your printer (README.md, "The Sovol M1D")';
+  },
+  boards: () => M1D_BOARDS.map(({ name, build, uuid }) => ({
+    name, uuid,
+    load: () => import(/* @vite-ignore */ `${M1D_FILES}m1d-${build}.mjs`),
+    wasm: `${M1D_FILES}m1d-${build}.wasm`,
+    dict: async () => ({ default: await (await fetch(`${M1D_FILES}m1d-${build}.dict`)).text() }),
+  })),
+  async world(boards, _plant, kept) {
+    const [{ M1dWorld }, { CanBus }] = await Promise.all([import('./m1dworld.js'), import('./canbus.js')]);
+    const can = new CanBus(boards);
+    const byName = Object.fromEntries(boards.map((b, i) => [M1D_BOARDS[i].name, b]));
+    const w = new M1dWorld({ boards: byName, can, kept: kept as object | undefined });
+    return {
+      can,
+      world: {
+        update: () => w.update(), log: w.log, angles: () => w.angles(),
+        position: () => [w.pos.x, w.pos.y, w.gap()],
+        // (the page follows both heads: m1d())
+        takePath: () => [], recentMotion: () => [], events: () => [], tool: () => (w.head === null ? 0 : w.head + 1),
+        m1d: () => w.takeTrail() as unknown as M1dPath, set: (change) => w.set(change), keep: () => w.keep(),
+      },
+    };
+  },
+};
+
+export const KLIPPER_PRINTERS: Record<KlipperPrinter, KlipperPrinterSetup> = { creator5pro, ad5x, m1d };

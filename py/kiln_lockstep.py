@@ -276,17 +276,25 @@ class LockstepReactor(reactor.PollReactor):
             self._advance(target)
     def _spin_check(self, res):
         # Klippy's clock only moves when it pauses here; a loop that never
-        # pauses (a timer always due, an fd always ready) stops the printer.
+        # pauses (an fd always ready) stops the printer.
         # Say what keeps it busy, once per stall.
         now = self.monotonic()
         if now != getattr(self, '_spin_t', None):
             self._spin_t, self._spin_n = now, 0
             return
         self._spin_n += 1
+        if not res and not self._spin_n % 100:
+            # A timer that asks for this same instant again and again: its
+            # wait is under the clock's resolution (idle_timeout, a while
+            # after the last move). On a real host the passes themselves
+            # take time: 1 us
+            self._advance(now + 0.000001)
+            return
         if self._spin_n != 20000:
             return
-        due = ["%s @%.6f" % (getattr(t.underlying_callback, '__qualname__',
-                                     t.underlying_callback), t.waketime)
+        # (an older reactor has only the callback itself)
+        name = lambda t: getattr(t, 'underlying_callback', t.callback)
+        due = ["%s @%.6f" % (getattr(name(t), '__qualname__', name(t)), t.waketime)
                for t in self._timers if t.waketime <= now]
         msg = ("lockstep: klippy busy at %.6f without pausing: fds %s,"
                " due timers %s, next_timer %.6f"

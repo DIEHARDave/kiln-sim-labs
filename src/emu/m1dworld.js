@@ -160,6 +160,7 @@ const FEED_GEAR = 30;   // from the switch to the feed gear
 // from the switch to the toolhead's: what Sovol unloads by, less some
 const TUBE_MM = [1250, 1150, 1100, 1050, 1000, 950];
 const HEAD_GEAR = 25;   // from the toolhead's switch to its extruder gear
+const HEAD_TIP = 80;    // ... and to the nozzle, where the filament melts away
 
 const LIFT_WORK = -2.6; // T0's lift with its nozzle down to work
 // The calibration switch past the bed, which a nozzle presses, and what
@@ -189,6 +190,7 @@ export class M1dWorld {
     this.log = [];
     this.plugged = { ...OPTIONAL };
     this.levels = new Map();
+    /** each motor's place, mm @type {Record<string, number>} */
     this.pos = {};
     this.motors = {};
     this.pins = {};
@@ -492,7 +494,7 @@ export class M1dWorld {
         // the toolhead's extruder holds it: the feed gear slips
         if (tip >= TUBE_MM[i] + HEAD_GEAR && i === this.head) d = e;
         if (d) {
-          this.lanes[i] = tip = Math.max(FEED_GEAR - 0.1, tip + d);
+          this.lanes[i] = tip = Math.min(TUBE_MM[i] + HEAD_TIP, Math.max(FEED_GEAR - 0.1, tip + d));
           this.wheel[i] += d;
         }
       }

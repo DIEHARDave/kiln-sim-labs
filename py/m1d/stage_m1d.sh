@@ -38,7 +38,8 @@ if [ ! -d "$W/root" ]; then
     rm -rf "$W/root.new"
     mkdir "$W/root.new"
     WANT=(home/sovol/klipper home/sovol/printer_data/config home/sovol/mainsail-config
-          home/sovol/moonraker-timelapse/klipper_macro usr/local/etc)
+          home/sovol/moonraker-timelapse/klipper_macro home/sovol/patch/.temperature_probe
+          usr/local/etc)
     if [ -d "$BACKUP" ]; then
         (cd "$BACKUP" && for p in "${WANT[@]}"; do [ ! -e "$p" ] || tar c "$p"; done) | tar xi -C "$W/root.new"
     else
@@ -89,6 +90,11 @@ CHELPER_OUT=$W/chelper "$SIM/py/build_chelper.sh" "$H/klipper/klippy"
 cp "$W/chelper/c_helper.so" "$T/klippy/chelper/"
 cp "$SIM/py/greenlet.py" "$SIM/py/kiln_lockstep.py" "$SIM/py/kiln_shims.py" "$HERE"/pyodide/*.py "$T/home/pyodide/"
 echo 45000 > "$T/sys/class/thermal/thermal_zone0/temp"
+# (what its Z calibration takes the coil's temperature drift from)
+if [ -f "$H/patch/.temperature_probe" ]; then
+    mkdir -p "$T/home/sovol/patch"
+    cp "$H/patch/.temperature_probe" "$T/home/sovol/patch/"
+fi
 cp "$W/root/usr/local/etc/"*.ini "$T/usr/local/etc/" 2>/dev/null || true
 C=$T/home/sovol/printer_data/config
 for f in "$H"/printer_data/config/*.cfg; do

@@ -24,7 +24,7 @@ const QUANTUM = 0.002;
  * @param {object} o
  * @param {any} o.py  a loaded Pyodide (cffi and jinja2 loaded)
  * @param {import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard} [o.board]  one board, on /dev/kiln
- * @param {{ board: import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard, path: string, usb?: (on: boolean) => void }[]} [o.boards]  several, each
+ * @param {{ board: import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard, path?: string, usb?: (on: boolean) => void }[]} [o.boards]  several, each
  *   on its device (the printer's MCUs); they run in lockstep together, a quantum at a time. `usb`: a
  *   board on the printer's USB, whose device comes and goes with its connection (told each time)
  * @param {{ path: string, answer: (line: string) => string }[]} [o.devices]  serial devices that answer
