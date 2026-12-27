@@ -4,13 +4,6 @@
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
-// the fonts ship with the page: no requests to a font service
-import '@fontsource/noto-sans/latin-400.css';
-import '@fontsource/noto-sans/latin-600.css';
-import '@fontsource/noto-sans/latin-700.css';
-import '@fontsource/jetbrains-mono/latin-400.css';
-import '@fontsource/jetbrains-mono/latin-600.css';
-import './style.css';
 import './panel/panel.css';
 import { Panel, fmtSpeed } from './panel/panel';
 import { SimMoonraker } from './sim/moonraker';
@@ -51,7 +44,8 @@ function makePrinter(profile: PrinterProfile): SimPrinter {
 
 const params = new URLSearchParams(location.search);
 // The page's default: a printer on Kiln OS's Klipper (?engine=klipper), the
-// Creator 5 Pro or ?printer=ad5x, with Kiln's HelixScreen on its
+// Creator 5 Pro or ?printer=ad5x (with neither in the address the page asks
+// first, src/start.ts), with Kiln's HelixScreen on its
 // touchscreen (?screen=helix). ?engine=sim is the simulated printer (the
 // TypeScript engine, any printer), as is any other ?printer=; ?screen=sim
 // the sim's own touchscreen on Klipper
@@ -84,14 +78,6 @@ const motorsLabel = motorsMode === 'demo' ? 'ideal motors (demo)'
   : params.get('plant') === 'model' ? "motor control on Kiln's motor model" : 'motor control on a fast motor model';
 const klipperEngine = wantKlipper && klipperSupported();
 const emulated = klipperEngine || (!SITE && engineParam === 'emulated');
-if (SITE) {
-  // a way back to the site
-  const home = document.createElement('a');
-  home.href = '/';
-  home.className = 'site-home';
-  home.textContent = 'kilnos.org';
-  document.querySelector('header.top')?.prepend(home);
-}
 // ?engine=emulated&printer=flsunt1, flsunv400 or ad5x: an FLSun delta on
 // its emulated board (kiln-flsun-t1, kiln-flsun-v400), the AD5X on its two
 // (kiln-ad5x-mainboard, kiln-ad5x-eboard)
@@ -365,7 +351,7 @@ function openPrinter(engine: Engine, id: string): void {
   for (const k of ['engine', 'printer', 'screen', 'motors', 'plant']) q.delete(k);
   if (engine === 'sim') q.set('engine', 'sim');
   if (engine === 'emu') q.set('engine', 'emulated');
-  if (engine !== 'klipper' || id !== 'creator5pro') q.set('printer', id);
+  q.set('printer', id); // (always: without one the page asks, src/start.ts)
   location.search = q.toString();
 }
 
