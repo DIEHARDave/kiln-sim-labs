@@ -57,6 +57,11 @@ function pageSettings(kiln: Record<string, unknown>): Record<string, unknown> {
   return s;
 }
 
+// The printers' panel: 4.3 inches across 800x480. Without it HelixScreen takes
+// the visitor's own pixel density (SDL's: 96 x devicePixelRatio), and a phone
+// gets a denser grid than the printer's, its home page a third empty
+const PANEL_DPI = 217;
+
 let started = false;
 
 // Where each printer's build keeps its settings (a browser database each),
@@ -240,7 +245,8 @@ export async function startHelixScreen(o: HelixOptions): Promise<HelixScreen> {
   }
   o.onStage?.('');
   asPanel(o.canvas);
-  Promise.resolve().then(() => M.callMain(['--moonraker', 'ws://127.0.0.1:7125', '--skip-splash', '-s', `${o.canvas.width}x${o.canvas.height}`]))
+  Promise.resolve().then(() => M.callMain(['--moonraker', 'ws://127.0.0.1:7125', '--skip-splash', '--dpi', `${PANEL_DPI}`,
+    '-s', `${o.canvas.width}x${o.canvas.height}`]))
     .catch((e: unknown) => o.onLog?.(`HelixScreen stopped: ${e}`));
   return {
     stop() { if (live) save?.(); live = false; o.session.onMoon = null; },

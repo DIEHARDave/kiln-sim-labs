@@ -371,8 +371,9 @@ body.dropping::after {
   white-space: nowrap;
 }
 
-/* Kiln's HelixScreen in the bezel (src/helix/): its own pixels, 800x480 */
-.helix-screen { display: block; width: 800px; height: 480px; outline: none; image-rendering: pixelated; }
+/* Kiln's HelixScreen in the bezel (src/helix/): 800x480, shrunk smoothly with
+   the bezel (pixelated would drop rows and columns: broken letters) */
+.helix-screen { display: block; width: 800px; height: 480px; outline: none; }
 .helix-screen[hidden] { display: none; }
 .screen-toggle { margin-top: 10px; }
 
