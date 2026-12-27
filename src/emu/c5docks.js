@@ -65,13 +65,14 @@ export const DIM = Object.freeze({
   carriageDepth: 56,
   bodyWidth: 60,
   // The shelf along the left wall (-X; the top of the shroud over the Z
-  // columns), the box with a lens at its door end: about 34 mm of gap past
+  // columns), the camera at its door end: about 34 mm of gap past
   // the sheet's -X edge, then about 42 mm deep (photos with a ruler, 12-19;
   // the owner, 12-19: not along the back, there is no shelf there). Its top
-  // is under the carriage (estimated: 6 mm below the nozzle's height).
+  // is under the carriage, low enough that the camera on it is too (the
+  // owner, 12-27; estimated).
   shelfGap: 34,
   shelfDepth: 42,
-  shelfTop: -6,
+  shelfTop: -32,
   // The fork's two prongs reach past the plate toward the docks, under a
   // held tool, around its nozzle (photos): estimated.
   forkLength: 30,

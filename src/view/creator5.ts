@@ -23,6 +23,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import * as THREE from 'three';
+import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DIM, DOCKS, TOOL_FRONT } from '../emu/c5docks.js';
 import type { PrinterProfile } from '../sim/profiles';
@@ -99,10 +100,13 @@ const CBOOT = [-53, 16.5];
 // the beam's width (ruler photos: about 22, 20-24)
 const BEAM_W = 22;
 // The carriage (the owner's ruler photos, 12-20): its back face 78.6 tall
-// under the rail, the lower 16 a separate cover; the fork 62 wide at its
+// under the rail, the lower 16 a separate cover, its flat bottom (`bottom`
+// over the nozzle, estimated) running through to the fork's tips: the
+// blower's intake is flush with the fork (the owner, 12-27; photos from the
+// side and from the front); the fork 62 wide at its
 // root and about 51 at its tips (v, the -v prong the wider), its slot
 // 20.5 wide ending about 12 mm behind the nozzle
-const CARRIAGE = { backH: 78.6, coverH: 16, forkRoot: [-33.9, 28.0], forkTip: [-27.9, 23.1], slot: 20.5, slotEnd: -12 };
+const CARRIAGE = { bottom: 4, backH: 78.6, coverH: 16, forkRoot: [-33.9, 28.0], forkTip: [-27.9, 23.1], slot: 20.5, slotEnd: -12 };
 const CBOOT_H = [30, 38]; // its rigid boot, then its ribbed relief
 const CABLE_LEN = 470; // the carriage's cable, relief to elbow (estimate: it must reach the far corner, 455 mm straight; by its port it then just touches the lid)
 
@@ -289,6 +293,7 @@ export class Creator5Model {
   bedHeat: THREE.MeshStandardMaterial;
   nozzleTip: THREE.MeshStandardMaterial;
   fanBlades!: THREE.Group;
+  screenFace: THREE.Mesh | null = null; // the touchscreen's picture
   nozzleY: number;
   /** the printed part's height in the bed group: the toolhead's Z counts the tool's drop */
   partY = -D.drop;
@@ -393,7 +398,9 @@ export class Creator5Model {
     const backStep = DOCKS[DOCKS.length - 1][1] + D.toolWidth / 2 + D.lever + D.backStepGap;
     this.Yb = backStep + 71;
     this.nozzleY = this.BASE + 40 + zMax;
-    this.railY = this.nozzleY + 112;
+    // the carriage hangs from the rail's underside, 12 under railY (it was a
+    // guessed 112, which left the carriage's back 17 mm over its fork)
+    this.railY = this.nozzleY + CARRIAGE.bottom + CARRIAGE.backH + 12;
     // the frame's top plate just over the gantry's rods: the gantry is in
     // the frame, only the cables and filament tubes rise into the lid (photos)
     this.LOW = this.railY + 26;
@@ -598,7 +605,12 @@ export class Creator5Model {
     const sh = LOW - band / 2;
     b.place(new THREE.BoxGeometry(92, 54, 10), M.black, sx, sh, -(OYf - 6), -0.25, 0, 0);
     const face = mat(0x1d3550, { emissive: new THREE.Color(0x2b6aa0), emissiveIntensity: 0.25 });
-    b.place(new THREE.BoxGeometry(80, 44, 1), face, sx, sh - 1.2, -(OYf - 11.2), -0.25, 0, 0);
+    // (5 x 3, as its 800 x 480 pixels; on its own: HelixScreen's picture goes on it)
+    const tilt = new THREE.Euler(-0.25, 0, 0);
+    this.screenFace = new THREE.Mesh(new THREE.PlaneGeometry(80, 48), face);
+    this.screenFace.position.set(0, 0, 5.3).applyEuler(tilt).add(new THREE.Vector3(sx, sh, -(OYf - 6)));
+    this.screenFace.rotation.copy(tilt);
+    this.root.add(this.screenFace);
     // hood: thin dark edges
     const e = 6;
     const HX0 = OX0 - t;
@@ -622,6 +634,11 @@ export class Creator5Model {
     g.box(hood, OX1 - 2, OX1, OYf + e, OYb - e, LOW + e, TOP - e);
     g.box(hood, HX0 + e, OX1 - e, OYf + e, OYb - e, TOP - 2, TOP);
     g.into(this.root, 10);
+  }
+
+  /** The printer's power: the touchscreen dark without it */
+  setPowered(on: boolean): void {
+    if (this.screenFace) this.screenFace.visible = on;
   }
 
   // The ledge's ports over the docks (cable and tube of tool i), and the
@@ -670,7 +687,7 @@ export class Creator5Model {
 
   // Inside: floor, the chamber light along the top of the left wall, the
   // left wall's shroud (Z column pockets, the auxiliary fan's slots, the air
-  // filter, the shelf on top with the camera box), the electronics bay
+  // filter, the shelf on top with the camera), the electronics bay
   private buildChamber(): void {
     const { X0, X1, Yf, Yb, BASE, LOW, M } = this;
     const b = new Batch();
@@ -681,8 +698,7 @@ export class Creator5Model {
       b.box(M.bodyDark, w0, w1, Yf, p0, BASE, BASE + 2);
       b.box(M.bodyDark, w0, w1, p1, Yb, BASE, BASE + 2);
     }
-    // the box with a lens (possibly the camera) on the left shelf (the
-    // shroud's top, below) at its door end (the owner, photos with a ruler)
+    // the left shelf (the shroud's top, below)
     const st = this.nozzleY + D.shelfTop;
     // the chamber light: a long LED bar along the top of the left wall,
     // front to back, the side opposite the docks (the owner, photos)
@@ -694,16 +710,40 @@ export class Creator5Model {
     const lh = LOW - 3, bl = this.yr - this.yl - 48, bc = (this.yl + this.yr) / 2;
     b.place(new THREE.BoxGeometry(16, 8, bl), M.bodyDark, X0 + 8, lh, -bc, 0, 0, Math.PI / 4);
     b.place(new THREE.BoxGeometry(12, 2, bl - 8), light, X0 + 10.8, lh - 2.8, -bc, 0, 0, Math.PI / 4);
-    const cx = X0 + 24;
-    const cy = Yf + 20; // its lens looking into the chamber, toward the back
-    b.box(M.shell, cx - 14, cx + 14, cy - 14, cy + 14, st, st + 28);
-    b.place(new THREE.CylinderGeometry(4, 4, 2, 16).rotateZ(Math.PI / 2).rotateY(Math.PI / 4), M.hole, cx + 10, st + 14, -(cy + 10));
-    b.cyl(mat(C.led, { emissive: new THREE.Color(0xffffff), emissiveIntensity: 0.8 }), 1, cx + 10, cy + 12, st + 6, st + 6.5, 8);
+    // The camera: a wedge lying on its side in the door's corner, facing
+    // diagonally into the chamber (the owner, 12-27, with a picture of its
+    // front; a photo from the top; its own view): a rectangular face with
+    // bevelled edges, the lens a third along from the wall's end, a dimple
+    // beside it; behind it the case narrows into the corner; a screw ear at
+    // the other end. The carriage passes over it. Its proportions are the
+    // picture's, its size about 48 mm long from the photo
+    {
+      const q = Math.SQRT1_2;
+      // (n: out of its face, h: up, r: along it, toward the door)
+      const at = new THREE.Matrix4().makeBasis(new THREE.Vector3(q, 0, -q), new THREE.Vector3(0, 1, 0), new THREE.Vector3(q, 0, q))
+        .setPosition(X0 + 25, st, -(Yf + 25));
+      const hull: THREE.Vector3[] = [];
+      for (const [n, h0, h1, r] of [[16, 4, 27, 19], [11.5, 0, 31, 23.5], [3, 0, 31, 23.5], [-21, 0, 9, 11]])
+        for (const h of [h0, h1]) for (const side of [-1, 1]) hull.push(new THREE.Vector3(n, h, side * r));
+      const shell = new ConvexGeometry(hull);
+      // (the batch's other shapes carry texture coordinates and an index)
+      const count = shell.getAttribute('position').count;
+      shell.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+      shell.setIndex([...Array(count).keys()]);
+      b.add(shell, M.shell, at);
+      const face = (m: THREE.Material, radius: number, h: number, r: number, n = 16) =>
+        b.add(new THREE.CylinderGeometry(radius, radius, 0.6, 24).rotateZ(-Math.PI / 2).translate(n, h, r), m, at);
+      face(M.black, 5, 15.5, -8.5);
+      face(M.silver, 2.6, 15.5, -8.5, 16.2);
+      face(M.bodyDark, 1.6, 15.5, 2.5);
+      b.add(new THREE.CylinderGeometry(5, 5, 8, 20).rotateZ(-Math.PI / 2).translate(4, 22, 25), M.shell, at);
+      face(M.hole, 3.2, 22, 25, 7.8);
+    }
     // The left wall (-X) inside: a plastic shroud with the ducts behind it
     // and a pocket, open to the chamber, for each Z column (the owner: the
     // industrial design keeps the ductwork behind the shroud, the Z screws
     // inset into it). Its top is the left shelf (D.shelfGap, shelfDepth,
-    // shelfTop: photos with a ruler), its face 8 mm past the columns' axes;
+    // shelfTop), its face 8 mm past the columns' axes;
     // the bed's arms reach into the pockets. Photos along
     // the wall: the front pocket ends just behind its column's rod, the
     // back column's screw stands at the face's back edge
@@ -1252,7 +1292,7 @@ export class Creator5Model {
   // under the beam's rail, the beam crossing it near its front, a dark top
   // cap on the plate's side of the beam; the coupling plate on its +X face
   // (three steel balls, the extruder's drive socket in a recess, holes);
-  // under it a lighter gray chin whose front is the fork, two prongs either
+  // under it the lower cover, one flat-bottomed piece whose front is the fork, two prongs either
   // side of a slot with a tab and pin at its end, three part cooling
   // outlets under each prong; the blower's round intake under its back; the
   // extruder's fan grille on its back face, a vent strip along the top's
@@ -1277,7 +1317,6 @@ export class Creator5Model {
     const back = u0 - D.carriageDepth; // -74 (c5docks.js)
     const bw = D.bodyWidth / 2; // 30 (c5docks.js)
     const be = this.BEAM_DX - BEAM_W / 2, bf = this.BEAM_DX + BEAM_W / 2; // the beam's back and front edges
-    const chinM = mat(0x8a8f97, { roughness: 0.7 });
     const capM = mat(0x2b2d31, { roughness: 0.85, metalness: 0.1 }); // crinkle finish
     // a footprint in (u, v), extruded up from h0 to h1
     const arc = (sh: THREE.Shape | THREE.Path, cu: number, cv: number, r: number, a0: number, a1: number): void => {
@@ -1296,12 +1335,13 @@ export class Creator5Model {
     const tip = u0 + D.forkLength, sw = CARRIAGE.slot / 2, se = CARRIAGE.slotEnd;
     // the plate: as wide as the fork's root; balls, the drive socket in its
     // ring, a ring of holes
-    b.box(M.alu, u0 - 6, u0, r0 + 1, r1 - 1, 10, 88);
+    const seam = bot + CARRIAGE.coverH; // the lower cover's top
+    b.box(M.alu, u0 - 6, u0, r0 + 1, r1 - 1, bot + 10, top);
     for (const [v, h] of [[-17.5, 70], [17.5, 70], [0, 28]]) b.ball(M.silver, 3.2, u0 + 0.5, v, h);
     b.cylX(M.silver, 5, u0 - 1, u0 + 3, 0, 50, 6); // Torx bit
     b.cylX(M.alu, 9, u0 - 2, u0 + 0.5, 0, 50, 20);
     b.cylX(M.bodyDark, 15.5, u0 - 0.4, u0 + 0.1, 0, 50, 32); // the recess, about 31 across
-    for (const v of [-24, 24]) for (const h of [16, 50, 84]) b.cylX(M.hole, 2.2, u0 - 0.3, u0 + 0.2, v, h, 10);
+    for (const v of [-24, 24]) for (const h of [22, 50, 77]) b.cylX(M.hole, 2.2, u0 - 0.3, u0 + 0.2, v, h, 10);
     {
       const sh = new THREE.Shape();
       sh.moveTo(u0 - 12, r0);
@@ -1322,12 +1362,20 @@ export class Creator5Model {
       sh.lineTo(u0, r1);
       sh.lineTo(u0 - 12, r1);
       sh.lineTo(u0 - 12, r0);
-      up(sh, chinM, 4, 10);
+      // its top slopes down to the tips (photo from the front)
+      const g = new THREE.ExtrudeGeometry(sh, { depth: 1, bevelEnabled: false, curveSegments: 1 }).rotateX(-Math.PI / 2);
+      const at = g.getAttribute('position');
+      for (let i = 0; i < at.count; i++) {
+        const f = Math.max(0, Math.min(1, (at.getX(i) - u0) / (tip - u0)));
+        at.setY(i, at.getY(i) > 0.5 ? bot + 10 - 4 * f : bot);
+      }
+      g.computeVertexNormals();
+      b.add(g, M.shell);
     }
     // under the prongs: three part cooling outlets each
     for (const [s, edge] of [[-1, -t0], [1, t1]] as [number, number][]) for (let i = 0; i < 3; i++) {
       const a = tip - 22 + i * 6.5;
-      b.box(M.hole, a, a + 5, s * (sw + 1.5), s * (edge - 2), 3.8, 4.05);
+      b.box(M.hole, a, a + 5, s * (sw + 1.5), s * (edge - 2), bot - 0.2, bot + 0.05);
     }
     // the tab at the slot's end and its pin, pointing into the slot (ruler
     // photos); the probe pin hanging in the slot
@@ -1336,7 +1384,7 @@ export class Creator5Model {
     b.cyl(M.silver, 1.5, D.pin[0], D.pin[1], 0.6, 10, 10); // the probe pin
     b.ball(M.silver, 1.5, D.pin[0], D.pin[1], 0.6);
     // behind the plate down to the chin
-    b.box(M.shell, u0 - 12, u0 - 6, -bw, bw, 10, top);
+    b.box(M.shell, u0 - 12, u0 - 6, -bw, bw, seam, top);
     // the body: a rectangular block hanging under the rail from its top to
     // 78.6 mm down at its back face (ruler photos), 60 wide, its back
     // corners R 4; the extruder's motor inside
@@ -1347,20 +1395,20 @@ export class Creator5Model {
       sh.lineTo(back + 4, bw); arc(sh, back + 4, bw - 4, 4, Math.PI / 2, Math.PI);
       sh.lineTo(back, -bw + 4); arc(sh, back + 4, -bw + 4, 4, Math.PI, 1.5 * Math.PI);
       sh.lineTo(u0 - 6, -bw);
-      up(sh, M.shell, bot + CARRIAGE.coverH, top);
+      up(sh, M.shell, seam, top);
       // the lower cover, a separate part, its bottom corners curving in
       // about 6.5 mm (photo of the back face)
-      for (const [h0, h1, inset] of [[bot + 10, bot + CARRIAGE.coverH, 0], [bot + 4, bot + 10, 2.2], [bot, bot + 4, 6.5]]) {
-        const c = new THREE.Shape();
-        const w = bw - inset;
-        c.moveTo(u0 - 12, -w);
-        c.lineTo(u0 - 12, w);
-        c.lineTo(back + 4, w); arc(c, back + 4, w - 4, 4, Math.PI / 2, Math.PI);
-        c.lineTo(back, -w + 4); arc(c, back + 4, -w + 4, 4, Math.PI, 1.5 * Math.PI);
-        c.lineTo(u0 - 12, -w);
-        up(c, M.shell, h0, h1);
+      const CURVE = 10;
+      up(sh, M.shell, bot + CURVE, seam);
+      const g = new THREE.ExtrudeGeometry(sh, { depth: CURVE, steps: 8, bevelEnabled: false, curveSegments: 1 }).rotateX(-Math.PI / 2);
+      const at = g.getAttribute('position');
+      for (let i = 0; i < at.count; i++) {
+        const h = at.getY(i), behind = (u0 - 6 - at.getX(i)) / (u0 - 6 - back); // full width where the fork begins
+        at.setXYZ(i, at.getX(i), bot + h, at.getZ(i) * (1 - (6.5 * behind * (1 - h / CURVE) ** 2) / bw));
       }
-      b.box(M.bodyDark, back - 0.3, u0 - 12, -bw - 0.3, bw + 0.3, bot + CARRIAGE.coverH - 0.6, bot + CARRIAGE.coverH); // the parting seam
+      g.computeVertexNormals();
+      b.add(g, M.shell);
+      b.box(M.bodyDark, back - 0.3, u0 - 6, -bw - 0.3, bw + 0.3, seam - 0.6, seam); // the parting seam
     }
     // the top: seams at v ±21.5, a recessed screw, a pocket against the
     // beam's back edge with a silver bar in it, the vent strip along the
@@ -1375,8 +1423,8 @@ export class Creator5Model {
     // the top cap: a crinkle-finish plate on the plate's side of the beam,
     // 62 along it, 6.6 out past its front edge and on under it; an inset
     // panel, two clips (ruler photos)
-    b.box(capM, be + 2, bf + 6.6, -31, 31, top - 4, top);
-    b.box(M.black, bf + 0.5, bf + 5, -23, 23, top - 0.2, top + 0.15);
+    b.box(capM, be + 2, u0 - 0.2, -31, 31, top - 4, top + 0.05); // (to the plate's face: a held tool stands higher)
+    b.box(M.black, bf + 0.5, u0 - 1, -23, 23, top - 0.2, top + 0.2);
     for (const s of [-1, 1]) b.box(M.black, bf - 1, bf + 1.5, s * 14.5 - 3.6, s * 14.5 + 3.6, top - 2, top + 1);
     // the toolhead cable's boot behind the beam: a flange, a collar, a
     // rigid boot, a ribbed relief, straight up (CBOOT; the cable:
