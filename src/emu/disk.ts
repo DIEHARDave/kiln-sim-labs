@@ -5,7 +5,7 @@
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
-export const DISK_DIRS = ['/home/klipper/printer_data', '/home/pyodide/printer_data', '/gcodes'];
+export const DISK_DIRS = ['/home/klipper/printer_data', '/home/pyodide/printer_data'];
 
 // ... and what Kiln keeps about the V400's accelerometer board: the backup
 // of FLSun's firmware (kiln-flsun-adxl) and "Keep stock" at its prompt, kept
