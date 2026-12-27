@@ -281,7 +281,7 @@ export class AD5XModel {
   private tipsAt: (number | null)[] = [];
   private curves: THREE.Curve<THREE.Vector3>[] = [];
   private closed = true;
-  private screenFace: THREE.Mesh | null = null;
+  screenFace: THREE.Mesh | null = null;
   private lanes: boolean[] | null = null;
 
   constructor(_profile: PrinterProfile) {

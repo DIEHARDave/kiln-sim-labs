@@ -1094,6 +1094,7 @@ async function showHelix(session: KlipperSession) {
       onLog: (l) => console.log('[helix]', l),
       onStage: (st) => { if (st) klippy?.console(st, 'response'); },
     });
+    scene.setScreen(canvas); // and on the 3D printer's own screen
   } catch (e) {
     // the sim's touchscreen, and nothing to switch to
     show(false);

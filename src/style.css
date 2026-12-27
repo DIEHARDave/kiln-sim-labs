@@ -161,6 +161,8 @@ body {
   font-size: 13px;
   cursor: pointer;
 }
+.view-back { right: auto; left: 16px; }
+.view-back[hidden] { display: none; }
 .view-btn:hover {
   background: rgba(40, 46, 56, 0.9);
 }

@@ -132,6 +132,25 @@ function simHost(FS: any, device: SimDevice) {
   put('/media/usb0/projects/usb_cube_10mm.gcode', calibrationCube(cx, cy, 10, 3));
 }
 
+/**
+ * SDL's canvas as the printer's panel: its picture kept after the browser
+ * has shown it (the 3D model's touchscreen copies it, src/view/touchscreen.ts),
+ * and always the same size. SDL makes its window as large as the canvas is on
+ * the page whenever the browser's window changes: HelixScreen then laid
+ * itself out smaller, and at 0 x 0 with its card folded. So the resize
+ * listeners its program (helix-screen*.mjs) adds to the window stay out.
+ */
+export function asPanel(canvas: HTMLCanvasElement, win: Window = window,
+                        fromHelix = () => /helix-screen/.test(new Error().stack ?? '')): void {
+  const getContext = canvas.getContext.bind(canvas) as (type: string, attrs?: object) => unknown;
+  canvas.getContext = ((type: string, attrs?: object) =>
+    getContext(type, type.startsWith('webgl') ? { ...attrs, preserveDrawingBuffer: true } : attrs)) as typeof canvas.getContext;
+  const add = win.addEventListener as (...a: unknown[]) => void;
+  win.addEventListener = ((type: string, ...rest: unknown[]) => {
+    if (type !== 'resize' || !fromHelix()) add.call(win, type, ...rest);
+  }) as typeof win.addEventListener;
+}
+
 export async function startHelixScreen(o: HelixOptions): Promise<HelixScreen> {
   if (started) throw new Error('HelixScreen runs once per page');
   started = true;
@@ -220,6 +239,7 @@ export async function startHelixScreen(o: HelixOptions): Promise<HelixScreen> {
     addEventListener('pagehide', () => { if (live) save(); });
   }
   o.onStage?.('');
+  asPanel(o.canvas);
   Promise.resolve().then(() => M.callMain(['--moonraker', 'ws://127.0.0.1:7125', '--skip-splash', '-s', `${o.canvas.width}x${o.canvas.height}`]))
     .catch((e: unknown) => o.onLog?.(`HelixScreen stopped: ${e}`));
   return {

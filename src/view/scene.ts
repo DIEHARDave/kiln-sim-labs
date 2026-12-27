@@ -18,10 +18,12 @@ import { AD5XModel } from './ad5x';
 import { Creator5Model } from './creator5';
 import { Christmas } from '../xmas/snow';
 import { DeltaModel } from './deltaview';
+import { TouchScreen } from './touchscreen';
 
 // A printer-specific model: its parts the scene moves and lights
 type PrinterModel = Pick<Creator5Model, 'root' | 'bed' | 'beam' | 'head' | 'bedHeat' | 'nozzleTip' | 'fanBlades' | 'nozzleY' | 'partY'> & {
   fixedBed?: boolean; // the bed doesn't move in Z (a delta)
+  screenFace?: THREE.Mesh | null; // its touchscreen's picture (a plane), for HelixScreen's
   toolColors?: number[]; // each tool's (or slot's) filament, for the lines it lays
   update(pos: ArrayLike<number>, dt: number, printer: SimPrinter): void;
 };
@@ -110,6 +112,7 @@ export class PrinterScene {
     this.build();
     this.resetPart();
     this.frameCamera();
+    this.touch?.attach((this.model as PrinterModel | null)?.screenFace ?? null);
     this.placeChamberCam();
     this.dressUp();
   }
@@ -181,6 +184,19 @@ export class PrinterScene {
     this.active = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.mat(this.filamentColor, { roughness: 0.5 }));
     this.active.visible = false;
     this.part.add(this.active);
+  }
+
+  private touch: TouchScreen | null = null;
+  /** HelixScreen's canvas, shown and tapped on the model's touchscreen (null: the model's own picture) */
+  setScreen(canvas: HTMLCanvasElement | null): void {
+    this.touch?.dispose();
+    this.touch = null;
+    if (!canvas || !this.model?.screenFace) return;
+    this.touch = new TouchScreen(canvas, this.renderer.domElement, this.camera, this.controls, () => {
+      this.userMoved = false;
+      this.frameCamera();
+    }, () => (this.userMoved = true));
+    this.touch.attach(this.model.screenFace);
   }
 
   private powered = true;
@@ -456,6 +472,7 @@ export class PrinterScene {
     }
     if (!this.model) this.updateBelts(pos[0], pos[1]);
     this.christmas?.update(dt);
+    this.touch?.update(dt);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
