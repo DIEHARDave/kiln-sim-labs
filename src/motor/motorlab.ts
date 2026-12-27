@@ -119,6 +119,10 @@ export class MotorLab {
     this.build();
   }
 
+  show(on: boolean): void {
+    this.root.hidden = !on;
+  }
+
   private build(): void {
     this.root.innerHTML = `
       <div class="lab-head">

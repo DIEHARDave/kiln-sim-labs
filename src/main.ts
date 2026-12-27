@@ -206,8 +206,15 @@ const recordedMotion: MotionSource = {
     return { from: points[0][0], to: points[points.length - 1][0], xy: (t) => pointAt(points, t), accel };
   },
 };
-// Kiln's motor control (the Creator 5's): not on the deltas' stepper drivers
-if (!deltaProfile) new MotorLab(document.querySelector('.screen-col') as HTMLElement, klipperEngine ? recordedMotion : plannedMotion(() => printer));
+// Kiln's own motor control is the Creator 5's: the AD5X and the deltas have
+// ordinary stepper drivers
+let lab: MotorLab | null = null;
+function updateLab(): void {
+  const wanted = profile.id === 'creator5pro';
+  if (wanted && !lab) lab = new MotorLab(document.querySelector('.screen-col') as HTMLElement, klipperEngine ? recordedMotion : plannedMotion(() => printer));
+  lab?.show(wanted);
+}
+updateLab();
 
 // A simulated printer: switch in place
 function switchProfile(id: string): void {
@@ -217,6 +224,7 @@ function switchProfile(id: string): void {
   moon.attach(printer);
   scene.setPrinter(printer);
   panel.printerChanged();
+  updateLab();
   updateTitle();
 }
 
