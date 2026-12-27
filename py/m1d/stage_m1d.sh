@@ -1,0 +1,121 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The Sovol M1D for the page, from its owner's own printer: none of Sovol's
+# files are in this repository, and what this makes stays on this computer
+# (public/m1d/, git-ignored).
+#
+#  - public/m1d/m1d-*.wasm: the seven boards' firmware, the printer's own
+#    ~/klipper (Sovol's fork) as WebAssembly (mcu/build.sh). Three builds:
+#    the CAN bridge, the other STM32F407 and the five STM32F103s
+#  - public/m1d/klippy.zip, unpacked at / in place of klippy.zip when the
+#    M1D boots: its klippy, with its chelper built for Pyodide
+#    (build_chelper.sh), the lockstep glue and py/m1d/pyodide; its config,
+#    where it has it (/home/sovol/printer_data/config). Add-ons put on the
+#    printer since are left out: their config is a link to a folder of
+#    their own, so its [include] goes too
+#  - Pyodide's numpy wheel in public/pyodide/, checked against its lock
+#    file, if it isn't there yet
+#
+# usage: py/m1d/stage_m1d.sh BACKUP [WORK]    (after py/stage.sh)
+#   BACKUP: the printer's root file system as a .tar.gz, e.g. from
+#           ssh sovol@PRINTER sudo tar cz -C / --one-file-system . > m1d.tar.gz
+#           or a folder it is unpacked in
+#   WORK:   where it is unpacked and built (default build/m1d)
+# Needs arm-none-eabi-gcc (the real builds' dictionaries: the boards' pins
+# and constants) and docker (Emscripten).
+set -euo pipefail
+[ $# -ge 1 ] || { sed -n '2,/^set /p' "$0" | sed '$d'; exit 2; }
+HERE=$(cd "$(dirname "$0")" && pwd)
+SIM=$(cd "$HERE/../.." && pwd)
+BACKUP=$(realpath "$1")
+W=${2:-$SIM/build/m1d}
+OUT=$SIM/public/m1d
+mkdir -p "$W/fw" "$OUT"
+W=$(realpath "$W")
+
+# The printer's files
+if [ ! -d "$W/root" ]; then
+    rm -rf "$W/root.new"
+    mkdir "$W/root.new"
+    WANT=(home/sovol/klipper home/sovol/printer_data/config home/sovol/mainsail-config
+          home/sovol/moonraker-timelapse/klipper_macro usr/local/etc)
+    if [ -d "$BACKUP" ]; then
+        (cd "$BACKUP" && for p in "${WANT[@]}"; do [ ! -e "$p" ] || tar c "$p"; done) | tar xi -C "$W/root.new"
+    else
+        # the names start with ./ or not, as the tar was made
+        P=$( (tar tzf "$BACKUP" 2>/dev/null || true) | head -1)
+        [[ "$P" == ./* ]] && P=./ || P=
+        # (tar complains about the ones that aren't there: checked below)
+        tar xzf "$BACKUP" -C "$W/root.new" --no-same-owner "${WANT[@]/#/$P}" || true
+    fi
+    for p in klipper/klippy klipper/src printer_data/config/printer.cfg; do
+        [ -e "$W/root.new/home/sovol/$p" ] || { echo "no /home/sovol/$p in $BACKUP" >&2; exit 1; }
+    done
+    mv "$W/root.new" "$W/root"
+fi
+H=$W/root/home/sovol
+ln -sfn root/home/sovol/klipper "$W/klipper"
+
+# The real builds, for their config and dictionary: as Sovol builds them (1
+# Mbit CAN on PB8/PB9; the bridge's USB on PA11/PA12)
+build() {       # NAME CONFIG_LINES...
+    local n=$1; shift
+    [ -f "$W/fw/$n.dict" ] && return 0
+    mkdir -p "$W/fw/$n"
+    printf '%s\n' CONFIG_LOW_LEVEL_OPTIONS=y CONFIG_MACH_STM32=y CONFIG_CANBUS_FREQUENCY=1000000 "$@" > "$W/fw/$n/.config"
+    make -s -C "$H/klipper" KCONFIG_CONFIG="$W/fw/$n/.config" OUT="$W/fw/$n/out/" olddefconfig > /dev/null
+    make -s -C "$H/klipper" KCONFIG_CONFIG="$W/fw/$n/.config" OUT="$W/fw/$n/out/" -j"$(nproc)" > "$W/fw/$n/build.log" 2>&1 \
+        || { tail -20 "$W/fw/$n/build.log" >&2; exit 1; }
+    cp "$W/fw/$n/.config" "$W/fw/$n.config"
+    cp "$W/fw/$n/out/klipper.dict" "$W/fw/$n.dict"
+}
+build bridge CONFIG_MACH_STM32F407=y CONFIG_STM32_USBCANBUS_PA11_PA12=y CONFIG_STM32_CMENU_CANBUS_PB8_PB9=y
+build f407 CONFIG_MACH_STM32F407=y CONFIG_STM32_MMENU_CANBUS_PB8_PB9=y
+build f103 CONFIG_MACH_STM32F103=y CONFIG_STM32_MMENU_CANBUS_PB8_PB9=y
+
+# The boards for the page
+docker run --rm -u "$(id -u):$(id -g)" -v "$SIM:$SIM" -v "$W:$W" -w "$SIM" -e HOME=/tmp \
+    -e M1D="$W" -e DEST="$OUT" emscripten/emsdk:4.0.21 mcu/build.sh m1d-bridge m1d-f407 m1d-f103
+
+# klippy and its config
+T=$(mktemp -d "$W/tmp.XXXX")
+trap 'rm -rf "${T:?}"' EXIT
+mkdir -p "$T/klippy" "$T/home/pyodide" "$T/sys/class/thermal/thermal_zone0" \
+    "$T/home/sovol/printer_data/config" "$T/home/sovol/printer_data/gcodes" "$T/home/sovol/printer_data/logs" \
+    "$T/usr/local/etc"
+# (files only: an add-on's extras are links to its own folder)
+(cd "$H/klipper/klippy" && find . -name __pycache__ -prune -o -type f \( -name '*.py' -o -name '*.cfg' \) -print | cpio -pdm --quiet "$T/klippy")
+CHELPER_OUT=$W/chelper "$SIM/py/build_chelper.sh" "$H/klipper/klippy"
+cp "$W/chelper/c_helper.so" "$T/klippy/chelper/"
+cp "$SIM/py/greenlet.py" "$SIM/py/kiln_lockstep.py" "$SIM/py/kiln_shims.py" "$HERE"/pyodide/*.py "$T/home/pyodide/"
+echo 45000 > "$T/sys/class/thermal/thermal_zone0/temp"
+cp "$W/root/usr/local/etc/"*.ini "$T/usr/local/etc/" 2>/dev/null || true
+C=$T/home/sovol/printer_data/config
+for f in "$H"/printer_data/config/*.cfg; do
+    n=${f##*/}
+    case $n in printer-[0-9]*) continue ;; esac # (Klipper's own copies)
+    if [ -L "$f" ]; then
+        # Mainsail's and the timelapse's macros are links into their folders
+        t=$(readlink "$f")
+        case $t in
+            */mainsail-config/*|*/moonraker-timelapse/*) f=$W/root/home/sovol/${t#*/home/sovol/} ;;
+            *) continue ;;
+        esac
+        [ -f "$f" ] || { echo "no $t (its $n) in the backup" >&2; exit 1; }
+    fi
+    cp "$f" "$C/$n"
+done
+python3 "$HERE/m1d_config.py" "$C"
+rm -f "$OUT/klippy.zip"
+(cd "$T" && zip -qr "$OUT/klippy.zip" .)
+ls -la "$OUT"
+
+# Pyodide's numpy, which Sovol's modules import
+PY=$SIM/public/pyodide
+VER=$(jq -r .version "$SIM/node_modules/pyodide/package.json")
+f=$(jq -r '.packages.numpy.file_name' "$PY/pyodide-lock.json")
+if [ ! -f "$PY/$f" ]; then
+    curl -fsSL -o "$T/numpy.whl" "https://cdn.jsdelivr.net/pyodide/v$VER/full/$f"
+    echo "$(jq -r '.packages.numpy.sha256' "$PY/pyodide-lock.json")  $T/numpy.whl" | sha256sum -c --quiet
+    install -m 644 "$T/numpy.whl" "$PY/$f"
+fi

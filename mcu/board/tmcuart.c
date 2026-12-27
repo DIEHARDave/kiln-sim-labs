@@ -11,6 +11,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 #include <string.h> // memset
+#include "autoconf.h" // CONFIG_SIM_TMC_ADDR
 #include "basecmd.h" // oid_alloc
 #include "command.h" // DECL_COMMAND
 #include "sched.h" // DECL_TASK
@@ -72,6 +73,7 @@ command_config_tmcuart(uint32_t *args)
 {
     struct tmcuart_s *t = oid_alloc(args[0], command_config_tmcuart
                                     , sizeof(*t));
+    t->addr = CONFIG_SIM_TMC_ADDR;
     // The TMC2209's values at power-up (datasheet)
     t->regs[GCONF] = 0x00000041;
     t->regs[GSTAT] = 0x00000001;

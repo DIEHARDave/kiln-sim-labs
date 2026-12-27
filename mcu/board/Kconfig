@@ -25,7 +25,7 @@ config MCU
     default "simulator"
 
 config SERIAL
-    default y
+    default y if !SIM_CAN
 
 config CLOCK_FREQ
     int "Clock frequency (the real board's)"
@@ -44,6 +44,13 @@ config SIM_SPI_I2C
 
 config SIM_PWM_MAX
     int "Hardware PWM's PWM_MAX (0: none)"
+    default 0
+
+config SIM_CAN
+    bool "On a CAN bus (can.c) in place of the serial port"
+
+config SIM_TMC_ADDR
+    int "The TMC2209 drivers' UART address (their MS pins)"
     default 0
 
 config SIM_C5_MOTORS

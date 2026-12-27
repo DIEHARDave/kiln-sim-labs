@@ -21,9 +21,11 @@ export class WasmBoard {
    * @param {WebAssembly.Module} [o.module]  <board>.wasm compiled (else the factory fetches it)
    * @param {string} [o.name]
    * @param {(s: string) => void} [o.log]
+   * @param {string} [o.uuid]  a CAN board's id (its canbus_uuid)
    */
-  static async create({ factory, dict, module, name = 'mcu', log = () => {} }) {
+  static async create({ factory, dict, module, name = 'mcu', log = () => {}, uuid }) {
     const b = new WasmBoard(factory, dict, module, name, log);
+    b.uuid = uuid;
     await b._boot();
     return b;
   }
@@ -72,6 +74,10 @@ export class WasmBoard {
       else M._wasm_set_input(pin, v.value);
     }
     if (this.plantModel) M._wasm_plant_model?.(1);
+    if (this.uuid) {
+      for (let i = 0; i < 6; i++) M.HEAPU8[this.buf + i] = parseInt(this.uuid.slice(2 * i, 2 * i + 2), 16);
+      M._wasm_set_uuid(this.buf);
+    }
     M._wasm_main(); // runs to its first park
   }
 
