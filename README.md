@@ -16,8 +16,8 @@ npm run build    # static site in dist/
 Without `public/helix/` the page shows the sim's own touchscreen on Kiln
 OS's Klipper and says HelixScreen didn't start.
 
-The page opens on the Creator 5 Pro running Kiln OS's own Klipper (its
-three boards in WebAssembly, Kiln's klippy and config) with Kiln's
+The page opens on the Creator 5 Pro (`?printer=ad5x`: the AD5X) running
+Kiln OS's own Klipper (its three boards in WebAssembly, Kiln's klippy and config) with Kiln's
 HelixScreen on the touchscreen (`helix/`). Klipper needs WebAssembly JSPI
 (Chrome 137 or later, Edge); other browsers get the simulated printer.
 HelixScreen also needs the page cross-origin isolated (shared memory for
@@ -25,8 +25,7 @@ its threads): the dev server sends the headers, and on a host that can't,
 a service worker does on the first visit (one reload, over HTTPS or
 localhost); where neither works the sim's own touchscreen takes its place.
 
-- `?engine=sim`: the simulated printer below (TypeScript, any printer);
-  `?printer=ad5x` implies it.
+- `?engine=sim`: the simulated printer below (TypeScript, any printer).
 - `?screen=sim`: the sim's own touchscreen instead of HelixScreen.
 - `?printer=ad5x` or `?printer=creator5pro` and `?speed=20` set the
   printer and the simulation speed at load; the touchscreen's Settings
@@ -35,6 +34,36 @@ localhost); where neither works the sim's own touchscreen takes its place.
 In Christmas week (December 20 to 26) it snows, and the touchscreen starts
 with a snowball fight (`sleigh/`). `?xmas=1` shows it any day, `?xmas=0`
 never.
+
+## The public page stays lean
+
+[kilnos.org/sim](https://kilnos.org/sim/) is for anyone who wants to try a
+printer: it opens fast, needs nothing installed and talks to no server.
+Developer tools are welcome in this repository, as a **dev mode** that the
+public page doesn't load. When you add something:
+
+- **A printer runs in the browser.** Klipper's own MCU code compiled to
+  WebAssembly (`mcu/`) is the way for the public page: three boards run at
+  about 20x real time there. Emulated chips (QEMU) and anything that needs
+  a server are dev mode.
+- **Fetch only what is shown.** A printer's boards, klippy, screen and 3D
+  model load when that printer is picked, by a dynamic `import()` or a
+  fetch, never in the first download. `npm run build:site` prints the
+  sizes; the first download (`main-*.js`) is about 230 KB compressed: say
+  in the pull request if it grows by more than a few KB.
+- **Dev mode is asked for, never on by default**: connecting the page to a
+  simulator on your own computer (`server/`, a real Moonraker, slicers),
+  the emulated boards (`?engine=emulated`), the peripherals, host load and
+  tests. None of it runs on the public page, and it shouldn't be in its
+  first download either.
+- **The public page never connects anywhere on its own**: not to
+  `localhost`, not to the visitor's network.
+
+What is left to do for this: one switch for dev mode (`?dev=1`), with the
+code of its cards loaded only then. The emulated boards and `server/` are
+already left out of the public build (`vite.site.config.ts`); the Host load
+card still shows there, and the code of the tests and peripherals cards is
+still in its first download.
 
 ## What is simulated (`?engine=sim`)
 

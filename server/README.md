@@ -1,5 +1,9 @@
 # The real HelixScreen on the emulated printer
 
+This is a developer's tool for your own computer, part of the simulator's
+dev mode: the public page doesn't load or need it (README.md, "The public
+page stays lean").
+
 The page's touchscreen is an HTML copy of HelixScreen's layout. This runs
 the real one instead, on a real Moonraker, against the klippy in the
 browser tab:
