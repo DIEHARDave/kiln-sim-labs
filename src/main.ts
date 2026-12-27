@@ -34,6 +34,7 @@ import { Cards, ICONS, consoleCard } from './cards';
 import { testsCard } from './tests';
 import { loadPeripherals, peripheralsCard, peripheralsConfig, ifsSetup, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
 import * as power from './power';
+import { escapeHtml } from './gcodename.js';
 import { store, stored } from './storage';
 import { getLimits, setHost, hostLoadCard } from './hostload';
 
@@ -750,7 +751,8 @@ function updateReadout(): void {
 // them, the printer's clock
 function updateEmuReadout(e: EmulatedPrinter): void {
   const st = (klippy as KlippyTransport).statusOf('webhooks');
-  const state = emuStage || String(st?.state ?? 'starting');
+  // (it goes into innerHTML; a server printer sends its own)
+  const state = escapeHtml(emuStage || String(st?.state ?? 'starting'));
   const turns = e.angles.map((a) => a / (Math.PI * 2));
   readout.innerHTML = `
     <div><span>Firmware</span><b>${klipperEngine ? "3 MCUs, Klipper's code" : '3 MCUs, emulated'}</b><small>${klipperEngine ? (profile.id === 'creator5pro' ? `${state}; ${motorsLabel}` : state) : state}</small></div>
@@ -765,7 +767,8 @@ function updateEmuReadout(e: EmulatedPrinter): void {
 // head and bed
 function updateDeltaReadout(d: EmulatedDelta): void {
   const st = (klippy as KlippyTransport).statusOf('webhooks');
-  const state = emuStage || String(st?.state ?? 'starting');
+  // (it goes into innerHTML; a server printer sends its own)
+  const state = escapeHtml(emuStage || String(st?.state ?? 'starting'));
   const p = d.livePosition();
   const [a, b, c] = d.carriages;
   if (profile.kinematics === 'corexy') {

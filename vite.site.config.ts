@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import { resolve } from 'node:path';
 import { pyodideAssets } from './vite.pyodide';
+import { copyHelix } from './vite.helix';
 import { sleigh } from './vite.sleigh';
 import { simVersion } from './vite.version';
 import fs from 'node:fs';
@@ -40,9 +41,7 @@ export default defineConfig({
         this.emitFile({ type: 'asset', fileName: 'coi-sw.js', source: fs.readFileSync(path.resolve(__dirname, 'src/site/coi-sw.js'), 'utf8') });
       },
       closeBundle() {
-        const from = path.resolve(__dirname, 'public/helix');
-        if (fs.existsSync(path.join(from, 'helix-screen.wasm')))
-          fs.cpSync(from, path.resolve(__dirname, 'dist-site/helix'), { recursive: true });
+        copyHelix(__dirname, path.resolve(__dirname, 'dist-site/helix'));
       },
     },
     {

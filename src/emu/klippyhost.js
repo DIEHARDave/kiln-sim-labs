@@ -5,6 +5,7 @@
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
+import { safeGcodeName } from '../gcodename.js';
 import { ATTENTION } from './kilnboard.js';
 
 const EAGAIN = 6, POLLIN = 1, POLLOUT = 4;
@@ -209,6 +210,7 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
   if (fetchGcode) {
     // Moonraker's copy of `name` to `path` in klippy's FS; whether there was one
     host.fetchGcode = async (name, path) => {
+      if (!safeGcodeName(name)) return false; // (kiln_lockstep.py checks it too)
       const data = await fetchGcode(name);
       if (!data) return false;
       FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));

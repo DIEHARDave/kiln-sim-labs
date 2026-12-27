@@ -31,7 +31,8 @@ HelixScreen is GPLv3. The build comes from these public sources (`SOURCES`):
 
 The built files are not in git. They're attached to a release of this
 repository, named in `RELEASE`; the kilnos.org build downloads that release
-into `public/helix/`. To make a new one:
+into `public/helix/`
+and checks them against `SHA256SUMS`. To make a new one:
 
 ```sh
 for p in creator5 ad5x; do
@@ -42,6 +43,7 @@ gh release create helixscreen-wasm-<n> public/helix/* \
   -R kilnos-labs/kiln-sim --title "HelixScreen for the simulator <n>" \
   --notes-file helix/README.md
 echo helixscreen-wasm-<n> > helix/RELEASE
+(cd public/helix && sha256sum *) > helix/SHA256SUMS
 ```
 
 ## Running it locally

@@ -486,6 +486,11 @@ def _files_from_moonraker(printer):
     printer.register_event_handler(
         'klippy:connect', lambda: _wrap_load_file(printer))
 
+def _gcode_name(name):
+    return (name.lower().endswith(('.gcode', '.gco', '.g'))
+            and '\\' not in name and '\0' not in name
+            and all(p not in ('', '.', '..') for p in name.split('/')))
+
 def _wrap_load_file(printer):
     vsd = printer.lookup_object('virtual_sdcard', None)
     if vsd is None or not hasattr(js.kilnHost, 'fetchGcode'):
@@ -493,6 +498,10 @@ def _wrap_load_file(printer):
     load = vsd._load_file
     def _load_file(gcmd, filename, check_subdirs=False):
         name = filename.lstrip('/')
+        # only a file below the G-code folder: the name comes from any of
+        # Moonraker's clients (src/gcodename.js, checked there too)
+        if not _gcode_name(name):
+            return load(gcmd, filename, check_subdirs)
         path = os.path.join(vsd.sdcard_dirname, name)
         start = time.perf_counter()
         try:

@@ -30,6 +30,7 @@ if [ ! -d "$WORK/.git" ]; then
 	git -C "$WORK" submodule update --init --depth 1
 fi
 cd "$WORK"
+[ "$(git rev-parse HEAD)" = "$HELIX_COMMIT" ] || { echo "$HELIX_VERSION is not the commit helix/SOURCES names" >&2; exit 1; }
 git -C "$KILN" cat-file -e "$KILN_REV^{commit}" || {
 	echo "Kiln checkout $KILN lacks $KILN_REV (fetch $KILN_REPO)" >&2
 	exit 1

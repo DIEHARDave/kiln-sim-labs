@@ -23,6 +23,8 @@ SIM=$(cd "$HERE/.." && pwd)
 KILN=${KILN:-$HOME/workspace/kiln-c5-dl}
 KL=$KILN/klipper
 OUT=${OUT:-$SIM/src/kiln/klippy-ad5x.zip}
+# the committed bundle is Kiln's own, without add-ons
+[ -z "${PLUGINS:-}" ] || [ "$OUT" != "$SIM/src/kiln/klippy-ad5x.zip" ] || { echo "PLUGINS needs an OUT= of its own" >&2; exit 1; }
 PRINTER=ad5x "$HERE/kiln_klippy.sh"
 KLIPPY=$SIM/build/klippy-kiln-ad5x/klippy
 CHELPER_OUT=$SIM/build/klippy-kiln-ad5x "$HERE/build_chelper.sh" "$KLIPPY"
@@ -59,6 +61,7 @@ V
 OWNS=0
 for p in ${PLUGINS:-}; do
     name=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['name'])" "$p/plugin.json")
+    [[ $name =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "$p: plugin name '$name'" >&2; exit 1; }
     cp -r "$p" "$T/data/ad5x/plugins/$name"
     echo "[include /data/ad5x/plugins/$name/plugi[n].cfg]" >> "$CFG/plugins.cfg"
     grep -q '"owns_ifs": *true' "$p/plugin.json" && OWNS=1
