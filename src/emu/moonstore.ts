@@ -9,6 +9,7 @@
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
+import type { SimDevice } from './device.ts';
 import { Spoolman } from './spoolman.ts';
 
 export type Json = Record<string, unknown>;
@@ -25,6 +26,8 @@ export interface StoreFS {
 }
 
 export interface StoreHost {
+  /** The printer it is for, until setDevice */
+  device: SimDevice;
   /** A request to klippy's API server */
   api(method: string, params: Json): Promise<Json>;
   /** Pyodide's file system (null before klippy's Python is up) */
@@ -77,7 +80,8 @@ export class MoonStore {
   readonly queue: { state: 'ready' | 'paused' | 'loading' | 'starting'; jobs: { job_id: string; filename: string; time_added: number; time_in_queue: number }[] } = { state: 'ready', jobs: [] };
   readonly power = new Map<string, { device: string; status: 'on' | 'off'; locked_while_printing: boolean; type: string; is_shutdown: boolean }>();
   readonly webcams = new Map<string, Json>();
-  readonly spoolman = new Spoolman();
+  device: SimDevice;
+  spoolman: Spoolman;
   private filamentSeen = 0;
   webui = 'fluidd';
   /** Kiln OS's update (machine.update.*): a newer version on offer until upgraded */
@@ -100,10 +104,18 @@ export class MoonStore {
 
   constructor(host: StoreHost) {
     this.host = host;
+    this.device = host.device;
+    this.spoolman = new Spoolman(this.device.spools);
     this.seedHistory();
     this.power.set('printer_plug', { device: 'printer_plug', status: 'on', locked_while_printing: true, type: 'tplink_smartplug', is_shutdown: false });
     this.power.set('enclosure_exhaust', { device: 'enclosure_exhaust', status: 'off', locked_while_printing: false, type: 'gpio', is_shutdown: false });
     this.timer = setInterval(() => this.tick(), 1000);
+  }
+
+  /** The printer the page runs (before any client asks) */
+  setDevice(device: SimDevice): void {
+    this.device = device;
+    this.spoolman = new Spoolman(device.spools);
   }
 
   /** No more ticks (tests) */

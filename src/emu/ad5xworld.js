@@ -135,6 +135,7 @@ export class Filament {
     this.wheels = [0, 0, 0, 0]; // mm each slot's wheel has turned
     this.pieces = []; // cut off below the blade: [{slot, mm, from}], nozzle first
     this.printed = [0, 0, 0, 0]; // mm out of the nozzle, per slot
+    this.out = 0; // all slots together
     this.last = null; // the slot whose plastic came out last
     this.slipped = { gear: 0, extruder: 0 }; // turned without moving filament (mm)
     this.pushed = 0; // the gear against the extruder's gears
@@ -155,6 +156,11 @@ export class Filament {
   over(slot, name) {
     const at = this.at(slot, name);
     return this.all().find((s) => s.slot === slot && s.covers(at)) ?? null;
+  }
+
+  /** For the view: each strand's tip (null: no spool), what its spool has given, its tube (mm) */
+  state() {
+    return { tips: this.strands.map((s) => s && s.tip), used: [...this.wheels], tubes: TUBE };
   }
 
   /** The strand in the toolhead (its sensor sees it), or null */
@@ -286,6 +292,7 @@ export class Filament {
   }
 
   _out(slot, mm) {
+    this.out += mm;
     this.printed[slot] += mm;
     this.last = slot;
   }
@@ -333,7 +340,8 @@ export class AD5XWorld {
     this.log = [];
     this.collisions = [];
     this.filament = new Filament({ log: (s) => this.log.push(s), spools });
-    this.path = path ? new HeadPath() : null;
+    // (the extruder's step is 0.0014 mm: a looser fit, or each step bends the line)
+    this.path = path ? new HeadPath(0.1) : null;
     this.recent = path ? new RecentMotion() : null;
     this.motors = {};
     this.pins = {};
@@ -475,7 +483,8 @@ export class AD5XWorld {
     this._analog('bedT', main, this.bed.sensor, ntcLevel(this.bed.node.temp) / 65535);
     if (this.path) {
       const t = main.parkTime() / 1e9;
-      this.path.add(t, x, y, z, this.motors.e.at);
+      // the plastic that has come out, and whose it is (a printed line's color)
+      this.path.add(t, x, y, z, f.out, f.last ?? 0);
       this.recent.add(t, x, y);
     }
   }
@@ -490,6 +499,12 @@ export class AD5XWorld {
       }
       this.levels[`crash-${n}`] = bad;
     }
+  }
+
+  /** The motors' angles (rad): A, B, Z */
+  angles() {
+    const { a, b, z } = this.motors;
+    return [(a.at / 40) * TAU, (b.at / 40) * TAU, (z.at / 8) * TAU];
   }
 
   recentMotion(seconds) { return this.recent ? this.recent.last(seconds) : []; }

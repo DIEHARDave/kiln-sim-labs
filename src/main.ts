@@ -25,6 +25,7 @@ import { EmulatedPrinter, KlippyTransport, withActiveExtruder } from './emu/emup
 import { EmulatedDelta } from './emu/emudelta';
 import { startSession, type Session } from './emu/session';
 import { klipperSupported, startKlipperSession, type KlipperSession } from './emu/klippersession';
+import type { KlipperPrinter } from './emu/device';
 import { helixSupported } from './helix/helixscreen';
 import { ensureIsolated, isolationReloadPending } from './coi';
 import { isChristmas } from './xmas/season';
@@ -43,13 +44,14 @@ function makePrinter(profile: PrinterProfile): SimPrinter {
 }
 
 const params = new URLSearchParams(location.search);
-// The page's default: the Creator 5 Pro on Kiln OS's Klipper (?engine=klipper)
-// with Kiln's HelixScreen on its touchscreen (?screen=helix). ?engine=sim
-// is the simulated printer (the TypeScript engine, any printer), as is a
-// ?printer= other than the Creator 5 Pro; ?screen=sim the sim's own
-// touchscreen on Klipper
+// The page's default: a printer on Kiln OS's Klipper (?engine=klipper), the
+// Creator 5 Pro or ?printer=ad5x, with Kiln's HelixScreen on its
+// touchscreen (?screen=helix). ?engine=sim is the simulated printer (the
+// TypeScript engine, any printer), as is any other ?printer=; ?screen=sim
+// the sim's own touchscreen on Klipper
+const KLIPPER_IDS: readonly string[] = ['creator5pro', 'ad5x'] satisfies KlipperPrinter[];
 const engineParam = params.get('engine')
-  ?? (params.has('printer') && params.get('printer') !== 'creator5pro' ? 'sim' : 'klipper');
+  ?? (params.has('printer') && !KLIPPER_IDS.includes(params.get('printer')!) ? 'sim' : 'klipper');
 const screenParam = params.get('screen') ?? (engineParam === 'klipper' ? 'helix' : 'sim');
 // HelixScreen needs shared memory: on a host that doesn't isolate the page,
 // isolate it first (a service worker and a reload: src/coi.ts). Until
@@ -63,8 +65,8 @@ if (reloading) void ensureIsolated();
 // The kilnos.org build (vite.site.config.ts) has only the simulated
 // printer: none of the emulator's files are there
 const SITE = import.meta.env.VITE_SITE === '1';
-// ?engine=klipper (the default): the Creator 5 Pro on Klipper's own MCU
-// code (its three boards in WebAssembly) under Kiln OS's klippy and config,
+// ?engine=klipper (the default): the printer on Klipper's own MCU code
+// (its three boards in WebAssembly) under Kiln OS's klippy and config,
 // in a worker (src/emu/klipper.worker.ts); on any page, in a browser with
 // JSPI. Its files (Pyodide, about 4 MB compressed) load only then
 const wantKlipper = engineParam === 'klipper';
@@ -88,8 +90,10 @@ if (SITE) {
 // emulated board (kiln-flsun-t1, kiln-flsun-v400)
 const deltaProfile = !SITE && engineParam === 'emulated'
   ? FLSUN_DELTAS.find((p) => p.id === params.get('printer')) : undefined;
+const KLIPPER_PROFILES = PROFILES.filter((p) => KLIPPER_IDS.includes(p.id));
 let profile = emulated
-  ? (deltaProfile ?? PROFILES.find((p) => p.id === 'creator5pro')!)
+  ? (deltaProfile ?? (klipperEngine ? KLIPPER_PROFILES.find((p) => p.id === params.get('printer')) : undefined)
+    ?? PROFILES.find((p) => p.id === 'creator5pro')!)
   : PROFILES.find((p) => p.id === params.get('printer')) ?? PROFILES[0];
 // the printers the emulated page can boot: the Creator 5 Pro, the deltas
 const EMULATED_PROFILES = [PROFILES.find((p) => p.id === 'creator5pro')!, ...FLSUN_DELTAS];
@@ -146,18 +150,18 @@ const panel = new Panel(screenHost, transport, {
   speed,
   onProfile(id) {
     if (klipperEngine && id !== profile.id) {
-      // ?printer= other than the Creator 5 Pro is the simulated engine; the
-      // page's other settings (speed, debug) stay
+      // another printer: a new page on it (Klipper or the simulated
+      // engine, as ?printer= has it); the other settings (speed, debug) stay
       const q = new URLSearchParams(location.search);
       for (const k of ['engine', 'screen', 'motors', 'plant']) q.delete(k);
       q.set('printer', id);
       location.search = q.toString();
       return;
     }
-    if (!emulated && id === 'creator5pro' && !params.has('engine') && klipperSupported()) {
-      // back to the page's default: the Creator 5 Pro on Kiln OS's Klipper
+    if (!emulated && KLIPPER_IDS.includes(id) && !params.has('engine') && klipperSupported()) {
+      // back to a printer on Kiln OS's Klipper
       const q = new URLSearchParams(location.search);
-      q.delete('printer');
+      q.set('printer', id);
       location.search = q.toString();
       return;
     }
@@ -229,8 +233,8 @@ function switchProfile(id: string): void {
 }
 
 // Another engine, or another emulated printer: each boots its own boards
-// and klippy, so the page reloads on it. klipper: the page's default (the
-// Creator 5 Pro on Kiln OS's Klipper); sim: the simulated printer; emu: the
+// and klippy, so the page reloads on it. klipper: the page's default (a
+// printer on Kiln OS's Klipper); sim: the simulated printer; emu: the
 // real firmware on emulated boards (QEMU; not in the kilnos.org build)
 type Engine = 'klipper' | 'sim' | 'emu';
 const engineNow: Engine = klipperEngine ? 'klipper' : emulated ? 'emu' : 'sim';
@@ -240,13 +244,12 @@ function openPrinter(engine: Engine, id: string): void {
   for (const k of ['engine', 'printer', 'screen', 'motors', 'plant']) q.delete(k);
   if (engine === 'sim') q.set('engine', 'sim');
   if (engine === 'emu') q.set('engine', 'emulated');
-  if (engine !== 'klipper') q.set('printer', id);
+  if (engine !== 'klipper' || id !== 'creator5pro') q.set('printer', id);
   location.search = q.toString();
 }
 
 // The printer picker in the top bar: every printer the page can show
 const picker = document.getElementById('printer-pick') as HTMLSelectElement;
-const KLIPPER_PROFILES = [PROFILES.find((p) => p.id === 'creator5pro')!];
 for (const [label, list, engine, suffix] of [
   ['Kiln OS\'s Klipper', klipperSupported() ? KLIPPER_PROFILES : [], 'klipper', ': Kiln OS\'s Klipper'],
   ['Simulated', PROFILES, 'sim', ''],
@@ -331,7 +334,7 @@ function updateEmuReadout(e: EmulatedPrinter): void {
   const state = emuStage || String(st?.state ?? 'starting');
   const turns = e.angles.map((a) => a / (Math.PI * 2));
   readout.innerHTML = `
-    <div><span>Firmware</span><b>${klipperEngine ? "3 MCUs, Klipper's code" : '3 MCUs, emulated'}</b><small>${klipperEngine ? `${state}; ${motorsLabel}` : state}</small></div>
+    <div><span>Firmware</span><b>${klipperEngine ? "3 MCUs, Klipper's code" : '3 MCUs, emulated'}</b><small>${klipperEngine ? (profile.id === 'creator5pro' ? `${state}; ${motorsLabel}` : state) : state}</small></div>
     <div><span>Motor A</span><b>${turns[0].toFixed(3)} rev</b></div>
     <div><span>Motor B</span><b>${turns[1].toFixed(3)} rev</b></div>
     <div><span>Motor Z</span><b>${turns[2].toFixed(3)} rev</b></div>
@@ -455,6 +458,7 @@ let printerScreen: () => void = () => {};
 if (klipperEngine && emu && klippy && !reloading) {
   const log = (s: string) => console.log('[klippy]', s);
   ksession = startKlipperSession({
+    printer: profile.id as KlipperPrinter,
     pyodide: new URL(`${import.meta.env.BASE_URL}pyodide/`, location.href).href,
     speed,
     motors: motorsMode,
@@ -468,6 +472,7 @@ if (klipperEngine && emu && klippy && !reloading) {
     onExit: (r) => { emuStage = `klippy exited (${String(r)})`; },
     onWorld: (w) => {
       emu.angles = w.angles;
+      emu.filaments = w.filaments ?? null;
       emu.ingestPath(w.path);
       emu.setWorld(w.time, w.position);
       emu.ingestEboard(w.events);
@@ -545,7 +550,7 @@ async function showHelix(session: KlipperSession) {
   const { startHelixScreen } = await import('./helix/helixscreen');
   try {
     await startHelixScreen({
-      canvas, session,
+      canvas, session, printer: profile.id as KlipperPrinter,
       onLog: (l) => console.log('[helix]', l),
       onStage: (st) => { if (st) klippy?.console(st, 'response'); },
     });

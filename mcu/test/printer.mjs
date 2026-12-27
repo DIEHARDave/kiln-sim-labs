@@ -86,11 +86,12 @@ check(true, `klippy ready on the three boards (printer time ${p.now().toFixed(1)
 {
   const { MoonShim } = await import('../../src/emu/moonshim.ts');
   const { MoonStore } = await import('../../src/emu/moonstore.ts');
+  const { DEVICES } = await import('../../src/emu/device.ts');
   const waiting = new Map();
   let nextId = 5000;
   const out = [];
   const events = [];
-  const store = new MoonStore({
+  const store = new MoonStore({ device: DEVICES.creator5pro,
     api: (method, params) => new Promise((resolve, reject) => {
       const id = nextId++;
       waiting.set(id, { resolve, reject });

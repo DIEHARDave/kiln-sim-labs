@@ -31,23 +31,28 @@ function offLine(a, b, q) {
 }
 
 export class HeadPath {
-  constructor() {
-    /** @type {number[][]} the corners so far, [t s, x, y, z, filament mm] */
+  /** @param tolerance  mm off the line a point may be (filament counts too, weighted) */
+  constructor(tolerance = TOLERANCE_MM) {
+    this.tolerance = tolerance;
+    /** @type {number[][]} the corners so far, [t s, x, y, z, filament mm, spool] */
     this.points = [];
     this.anchor = null;
     this.run = [];
   }
 
-  /** The head at `t` (s): x, y, z (mm), the filament pushed in so far (mm) */
-  add(t, x, y, z, e) {
-    const p = [t, x, y, z, e];
+  /**
+   * The head at `t` (s): x, y, z (mm), the filament pushed in so far (mm),
+   * and which spool's (a change is a corner)
+   */
+  add(t, x, y, z, e, spool = 0) {
+    const p = [t, x, y, z, e, spool];
     if (!this.anchor) {
       this.anchor = p;
       this.points.push(p);
       return;
     }
     if (this.run.length) {
-      const bent = this.run.length >= MAX_RUN || this.run.some((q) => offLine(this.anchor, p, q) > TOLERANCE_MM);
+      const bent = this.run.length >= MAX_RUN || spool !== this.run[this.run.length - 1][5] || this.run.some((q) => offLine(this.anchor, p, q) > this.tolerance);
       if (bent) this._corner(this.run[this.run.length - 1]);
     }
     this.run.push(p);

@@ -1,5 +1,4 @@
-// Start the Creator 5 Pro on Klipper's own MCU code (klipper.worker.ts):
-// its boards, klippy and the printer around them, all in one worker. No
+// Start a printer on Klipper's own MCU code (klipper.worker.ts): its boards, klippy and the printer around them, all in one worker. No
 // SharedArrayBuffer: it runs on any page, cross-origin isolated or not,
 // in a browser with JSPI (klippy's greenlets suspend through it).
 //
@@ -7,9 +6,11 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import type { FromKlipper, ToKlipper } from './klipper.worker';
+import type { KlipperPrinter } from './device.ts';
 import type { Status } from '../sim/moonraker';
 
 export interface KlipperSessionOptions {
+  printer: KlipperPrinter;
   pyodide: string;             // where Pyodide is served (URL, ending in /)
   speed: number;               // printer seconds per wall second, at most (as fast as it goes when it can't)
   motors?: 'demo' | 'foc';     // the main board: ideal motors (default) or SimpleFOC and stage C on a motor plant
@@ -68,7 +69,7 @@ export function startKlipperSession(o: KlipperSessionOptions): KlipperSession {
     else if (m.kind === 'motion') { motionWaiting.get(m.id)?.(m.points); motionWaiting.delete(m.id); }
   };
   worker.onerror = (e) => o.onExit?.(`could not start: ${e.message}`);
-  send({ kind: 'start', pyodide: o.pyodide, speed: o.speed, motors: o.motors ?? 'demo', plantModel: !!o.plantModel });
+  send({ kind: 'start', printer: o.printer, pyodide: o.pyodide, speed: o.speed, motors: o.motors ?? 'demo', plantModel: !!o.plantModel });
   session = {
     gcode: (line) => send({ kind: 'gcode', line }),
     addFile: (name, text) => send({ kind: 'file', name, text }),

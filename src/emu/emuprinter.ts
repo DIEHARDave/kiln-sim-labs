@@ -11,6 +11,7 @@
 import type { ConsoleLine } from '../sim/printer';
 import type { FileInfo, Status, Transport } from '../sim/moonraker';
 import type { PrinterProfile } from '../sim/profiles';
+import type { Filaments } from './klipperprinters';
 import { E_MM_PER_STEP } from './world.js';
 
 type Vec4 = [number, number, number, number];
@@ -26,7 +27,7 @@ const E_STEPS_PER_MM = 1 / E_MM_PER_STEP;
 // a line is laid when the filament has advanced and the head moved this far
 const LAY_MIN_E_MM = 0.002, LAY_MIN_XY_MM = 0.25;
 // what the 3D view reads of a deposit: when it ends, where it goes
-type EmuDeposit = { from: Vec3; to: Vec3; move: { printTime: number; endTime: number; positionAt: () => { pos: Vec4 } } };
+type EmuDeposit = { from: Vec3; to: Vec3; spool?: number; move: { printTime: number; endTime: number; positionAt: () => { pos: Vec4 } } };
 
 /**
  * The status with `extruder` as the tool on the carriage's (the toolhead's
@@ -60,6 +61,8 @@ export class EmulatedPrinter {
   activeTool = -1;
   bed = { temperature: 0, target: 0 };
   extruder = { temperature: 0, target: 0 };
+  /** the filament's way (the AD5X), null: no such thing */
+  filaments: Filaments | null = null;
   // motor angles (rad), as the emulated motors report them
   angles = [0, 0, 0];
   private origin: Vec4;
@@ -123,7 +126,7 @@ export class EmulatedPrinter {
 
   /**
    * The head's path from the world: its corners, [t s, x, y, z, filament
-   * mm] (world.js takePath). Lines are laid along it, the filament as the
+   * mm, spool] (world.js, ad5xworld.js takePath). Lines are laid along it, the filament as the
    * world counted it at each corner
    */
   ingestPath(points: number[][]): void {
@@ -132,14 +135,14 @@ export class EmulatedPrinter {
       this.fromPath = true;
       this.layFrom = null;
     }
-    for (const [t, x, y, z, e] of points) {
+    for (const [t, x, y, z, e, spool] of points) {
       if (t > this.time) this.time = t;
-      this.lay([x, y, z, 0], e);
+      this.lay([x, y, z, 0], e, this.filaments ? spool : undefined);
     }
   }
 
   // Lines where filament went in while the head moved
-  private lay(pos: Vec4 = this.livePosition(), filament = this.filament): void {
+  private lay(pos: Vec4 = this.livePosition(), filament = this.filament, spool?: number): void {
     if (!this.layFrom) {
       this.layFrom = pos;
       this.layE = filament;
@@ -154,6 +157,7 @@ export class EmulatedPrinter {
       this.deposits.push({
         from: [this.layFrom[0], this.layFrom[1], this.layFrom[2]],
         to: [to[0], to[1], to[2]],
+        spool,
         move: { printTime: t, endTime: t, positionAt: () => ({ pos: to }) },
       });
     }
@@ -172,7 +176,8 @@ export class EmulatedPrinter {
     const bed = st['heater_bed'] ?? st['temperature_sensor bed'];
     if (bed) this.bed.temperature = temp(bed);
     if (st.extruder) this.extruder.temperature = temp(st.extruder);
-    if (st.fan) this.fanSpeed = Number(st.fan.speed ?? 0);
+    const fan = st.fan ?? st['fan_generic fanM106']; // the AD5X's part fan
+    if (fan) this.fanSpeed = Number(fan.speed ?? 0);
     const led = st['led chamber_led'] as { color_data?: number[][] } | undefined;
     const c = led?.color_data?.[0];
     if (c) this.chamberLight = Math.max(0, Math.min(1, Number(c[3] ?? 0)));

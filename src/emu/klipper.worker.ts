@@ -1,8 +1,8 @@
-// The Creator 5 Pro on Klipper's own MCU code, in a worker: its three
-// boards in WebAssembly (src/mcu/wasm/, WasmBoard), Kiln OS's klippy and
-// config (Pyodide, src/kiln/klippy.zip) in lockstep with them, and the
-// printer around them (world.js: motion, switches, tool changer, probe;
-// thermal.js: the heaters). Everything runs on this thread, so the page
+// A printer on Klipper's own MCU code, in a worker (klipperprinters.ts: the
+// Creator 5 Pro, the AD5X): its three boards in WebAssembly (src/mcu/wasm/,
+// WasmBoard), Kiln OS's klippy and config (Pyodide, src/kiln/) in lockstep
+// with them, and the printer around them (world.js, ad5xworld.js: motion,
+// switches, tools or filament, probe, heaters). Everything runs on this thread, so the page
 // needs no SharedArrayBuffer (no cross-origin isolation), only JSPI for
 // klippy's greenlets.
 //
@@ -11,21 +11,13 @@
 
 import { WasmBoard } from './wasmboard.js';
 import { setupKlippyHost } from './klippyhost.js';
-import { C5World } from './world.js';
-import { C5Thermal } from './thermal.js';
+import { KLIPPER_PRINTERS, type Filaments } from './klipperprinters';
+import { DEVICES, type KlipperPrinter } from './device.ts';
 import { MoonShim } from './moonshim';
 import { MoonStore, type StoreFS } from './moonstore.ts';
-import klippyZip from '../kiln/klippy.zip?url';
-import mainWasm from '../mcu/wasm/main.wasm?url';
-import mainFocWasm from '../mcu/wasm/main-foc.wasm?url';
-import eboardWasm from '../mcu/wasm/eboard.wasm?url';
-import heaterWasm from '../mcu/wasm/heater.wasm?url';
-import mainDict from '../mcu/wasm/main.dict?raw';
-import eboardDict from '../mcu/wasm/eboard.dict?raw';
-import heaterDict from '../mcu/wasm/heater.dict?raw';
 
 export type ToKlipper =
-  | { kind: 'start'; pyodide: string; speed: number; motors: 'demo' | 'foc'; plantModel?: boolean }
+  | { kind: 'start'; printer: KlipperPrinter; pyodide: string; speed: number; motors: 'demo' | 'foc'; plantModel?: boolean }
   | { kind: 'gcode'; line: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'speed'; speed: number }
@@ -45,8 +37,8 @@ export type FromKlipper =
   | { kind: 'exit'; result: string }
   // the printer, every 50 ms of wall time: the head (world X, Y, Z), the
   // main board's motor angles (rad), the printer's time, the toolhead
-  // board's events, the tool held, its log
-  | { kind: 'world'; time: number; position: number[]; angles: number[]; events: number[][]; path: number[][]; tool: number; log: string[] }
+  // board's events, the tool held, its log; the AD5X's filaments
+  | { kind: 'world'; time: number; position: number[]; angles: number[]; events: number[][]; path: number[][]; tool: number; log: string[]; filaments?: Filaments }
   // Moonraker's side of a HelixScreen client: 'o' open, 'm' a frame, 'c' closed
   | { kind: 'moon'; client: number; ev: 'o' | 'm' | 'c'; text?: string }
   // its answer
@@ -89,6 +81,7 @@ function apiCall(method: string, params: Record<string, unknown>): Promise<Recor
 // klippy and keeps them out a few seconds, a shutdown until the page reloads
 let refuseUntil = 0;
 const store = new MoonStore({
+  device: DEVICES.creator5pro, // until the page says which (start)
   api: apiCall,
   get fs() { return pyFS as unknown as StoreFS | null; },
   hostEvent(kind) {
@@ -166,54 +159,42 @@ function writeFile(name: string, text: string) {
   pyFS.writeFile(`${GCODES}/${name}`, text);
 }
 
-// The main board: demo (Kiln's glue on ideal motors, the default) or foc
-// (SimpleFOC, stage C, the motor plant: mcu/build.sh). Only the one used
-// is fetched
-const MAIN = {
-  demo: { load: () => import('../mcu/wasm/main.mjs'), wasm: mainWasm },
-  foc: { load: () => import('../mcu/wasm/main-foc.mjs'), wasm: mainFocWasm },
-};
-const boardsFor = (motors: 'demo' | 'foc') => [
-  { name: 'main', path: '/dev/ttyS2', ...MAIN[motors], dict: mainDict },
-  { name: 'eboard', path: '/dev/ttyS5', load: () => import('../mcu/wasm/eboard.mjs'), wasm: eboardWasm, dict: eboardDict },
-  { name: 'heater', path: '/dev/ttyS4', load: () => import('../mcu/wasm/heater.mjs'), wasm: heaterWasm, dict: heaterDict },
-];
-
 async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
   speed = m.speed;
+  const printer = KLIPPER_PRINTERS[m.printer];
+  store.setDevice(DEVICES[m.printer]);
   const log = (text: string) => post({ kind: 'log', text });
   post({ kind: 'stage', text: 'Starting the three boards…' });
-  const boards = await Promise.all(boardsFor(m.motors).map(async (b) => ({
+  const boards = await Promise.all(printer.boards(m.motors).map(async (b) => ({
     path: b.path,
     board: await WasmBoard.create({
       name: b.name,
-      factory: (await b.load()).default,
-      dict: JSON.parse(b.dict),
+      factory: (await b.load()).default as never,
+      dict: JSON.parse((await b.dict()).default),
       module: await WebAssembly.compileStreaming(fetch(b.wasm)),
       log: (s: string) => log(`[${b.name}] ${s}`),
     }),
   })));
-  const [mb, eboard, heater] = boards.map((b) => b.board);
+  const mb = boards[0].board;
   main = mb;
-  mb.setPlantModel(!!m.plantModel);
 
   post({ kind: 'stage', text: 'Loading Python and klippy…' });
   const { loadPyodide } = await import(/* @vite-ignore */ m.pyodide + 'pyodide.mjs');
   const py = await loadPyodide({ indexURL: m.pyodide, stdout: log, stderr: log });
   await py.loadPackage(['cffi', 'jinja2']);
-  py.unpackArchive(await (await fetch(klippyZip)).arrayBuffer(), 'zip', { extractDir: '/' });
+  py.unpackArchive(await (await fetch(printer.zip)).arrayBuffer(), 'zip', { extractDir: '/' });
   pyFS = py.FS;
   for (const f of pendingFiles.splice(0)) writeFile(f.name, f.text);
 
-  const thermal = new C5Thermal({ heater, main: mb });
-  const world = new C5World({ main: mb, eboard, heater, thermal, probe: true, forward: true, path: true });
+  const { world, devices } = await printer.world(boards.map((b) => b.board), !!m.plantModel);
   recentMotion = (seconds) => world.recentMotion(seconds);
   let posted = 0;
   const postWorld = () => {
     posted = performance.now();
     post({
-      kind: 'world', time: mb.parkTime() / 1e9, position: world.position(), angles: mb.motorAngles(),
-      events: world.takeEboardEvents(), path: world.takePath(), tool: world.heldTool(), log: world.log.splice(0),
+      kind: 'world', time: mb.parkTime() / 1e9, position: world.position(), angles: world.angles(),
+      events: world.events(), path: world.takePath(), tool: world.tool(), log: world.log.splice(0),
+      filaments: world.filaments?.(),
     });
   };
   setInterval(() => { if (performance.now() - posted >= 40) postWorld(); }, 50);
@@ -245,7 +226,7 @@ async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
     }
   };
   host = await setupKlippyHost({
-    py, boards, files: {}, pace, world,
+    py, boards, devices, files: {}, pace, world,
     onResponse: (text: string) => post({ kind: 'response', text }),
     onStatus: (status: Record<string, Record<string, unknown>>) => post({ kind: 'status', status }),
     onApi,

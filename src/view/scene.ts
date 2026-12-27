@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Deposit, SimPrinter } from '../sim/printer';
-import { AD5XModel } from './ad5x';
+import { AD5XModel, AD5X_SPOOLS } from './ad5x';
 import { Creator5Model } from './creator5';
 import { Christmas } from '../xmas/snow';
 import { DeltaModel } from './deltaview';
@@ -353,7 +353,9 @@ export class PrinterScene {
     this.lines.setMatrixAt(this.count, this.tmp.matrix);
     // slightly darker every other layer, so layers read
     const layer = Math.round(d.from[2] / LINE_H);
-    this.color.setHex(this.filamentColor).multiplyScalar(layer % 2 ? 0.86 : 1);
+    // (a printer that knows which spool: that one's color)
+    const spool = (d as { spool?: number }).spool;
+    this.color.setHex(spool === undefined ? this.filamentColor : AD5X_SPOOLS[spool]).multiplyScalar(layer % 2 ? 0.86 : 1);
     this.lines.setColorAt(this.count, this.color);
     this.count++;
   }

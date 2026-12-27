@@ -10,6 +10,7 @@
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
+import type { SimDevice } from './device.ts';
 import { MoonStore, ROOTS, type Json, type StoreClient } from './moonstore.ts';
 
 type Rpc = { jsonrpc?: string; id?: number | string; method: string; params?: Json };
@@ -445,7 +446,7 @@ export class MoonShim implements StoreClient {
 
       // The machine: the simulated printer's host
       case 'machine.system_info':
-        return { system_info: SYSTEM_INFO };
+        return { system_info: systemInfo(store.device) };
       case 'machine.proc_stats':
         return store.procStats();
       case 'machine.services.restart':
@@ -480,15 +481,15 @@ export class MoonShim implements StoreClient {
       case 'machine.update.system':
         return 'ok';
 
-      // Kiln OS (its kiln_os component: the C5's device.toml features)
+      // Kiln OS (its kiln_os component)
       case 'machine.kiln_os.info':
-        // Kiln's _handle_info on a Creator 5 (moonraker/components/kiln_os.py):
+        // Kiln's _handle_info (moonraker/components/kiln_os.py):
         // the features the sim backs (no plugins or lanes until its config
         // has kiln_plugins / kiln_lanes)
         return {
           os_version: store.versions.kiln_os.version.replace(/^v/, ''), api_version: '1.22', kernel: '6.12.0-kiln-sim',
           features: ['3mf_upload', 'print_error', 'webui'], update_channel: 'stable',
-          device: { id: 'creator5', codename: 'Creator5', name: 'Flashforge Creator 5 Pro', status: 'supported', features: {}, compatible: [], pending: [], feature_params: {} },
+          device: { id: store.device.id, codename: store.device.codename, name: store.device.name, status: 'supported', features: {}, compatible: [], pending: [], feature_params: {} },
         };
       case 'machine.kiln_os.get_webui':
         return store.webuiState();
@@ -560,12 +561,13 @@ export class MoonShim implements StoreClient {
   }
 }
 
-// A Creator 5 Pro's host as Moonraker describes it, its network made up
-// (the sim has none of its own): Wi-Fi with a private address
-const SYSTEM_INFO = {
+// The printer's host as Moonraker describes it (both printers' boards are
+// an Ingenic X2600), its network made up (the sim has none of its own):
+// Wi-Fi with a private address
+const systemInfo = (device: SimDevice) => ({
   cpu_info: {
     cpu_count: 2, bits: '32bit', processor: 'mips', cpu_desc: 'Ingenic X2600 (simulated)',
-    serial_number: 'KILNSIM0001', hardware_desc: 'Flashforge Creator 5 Pro', model: 'Creator 5 Pro (kiln-sim)',
+    serial_number: 'KILNSIM0001', hardware_desc: device.name, model: `${device.model} (kiln-sim)`,
     total_memory: 1048576, memory_units: 'kB',
   },
   sd_info: {},
@@ -583,7 +585,7 @@ const SYSTEM_INFO = {
     wlan0: { mac_address: '02:00:00:4b:49:01', ip_addresses: [{ family: 'ipv4', address: '10.42.0.17', is_link_local: false }] },
   },
   canbus: {},
-};
+});
 
 // REST paths whose JSON-RPC method isn't the path's own name (Moonraker's
 // HTTP API: GET/POST/DELETE on one item)

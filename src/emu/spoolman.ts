@@ -1,7 +1,7 @@
 // A Spoolman server for the simulated printer, behind Moonraker's spoolman
 // component (server.spoolman.*): vendors, filaments and spools as Spoolman's
 // REST API (v1) has them, kept in memory, seeded with the four spools on the
-// Creator 5's holders and a couple on the shelf.
+// printer's four holders and a couple on the shelf.
 //
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
@@ -24,7 +24,8 @@ export class Spoolman {
   activeSpool: number | null = 1;
   private ids = { vendor: 1, filament: 1, spool: 1 };
 
-  constructor(now = Date.now() / 1000) {
+  /** @param locations  where the first four hang */
+  constructor(locations: string[], now = Date.now() / 1000) {
     const day = 86400;
     const v = (name: string, empty: number) => this.add('vendor', { name, empty_spool_weight: empty, comment: null, extra: {} }, now - 90 * day);
     const polymaker = v('Polymaker', 140), esun = v('eSUN', 224), prusament = v('Prusament', 201);
@@ -46,10 +47,10 @@ export class Spoolman {
         first_used: usedDaysAgo === null ? null : iso(now - (usedDaysAgo + 20) * day),
         last_used: usedDaysAgo === null ? null : iso(now - usedDaysAgo * day),
       }, now - 45 * day);
-    s(orange, 612, 'Creator 5 T0', 2);
-    s(green, 845, 'Creator 5 T1', 4);
-    s(purple, 377, 'Creator 5 T2', 9);
-    s(black, 958, 'Creator 5 T3', 6);
+    s(orange, 612, locations[0], 2);
+    s(green, 845, locations[1], 4);
+    s(purple, 377, locations[2], 9);
+    s(black, 958, locations[3], 6);
     s(white, 1000, 'Shelf', null);
     s(orange, 1000, 'Shelf', null);
   }

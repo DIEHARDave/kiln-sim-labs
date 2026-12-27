@@ -1,4 +1,4 @@
-// HelixScreen, the Creator 5's touch screen, on the page: Kiln's HelixScreen
+// HelixScreen, the printer's touch screen, on the page: Kiln's HelixScreen
 // built for WebAssembly (py/stage_helix.sh), drawing on a canvas, its
 // Moonraker connection going to the simulated printer's (moonshim.ts in the
 // Klipper engine's worker). Nothing here is fetched until the screen is
@@ -12,6 +12,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import type { KlipperSession } from '../emu/klippersession';
+import { DEVICES, type KlipperPrinter, type SimDevice } from '../emu/device';
 import { calibrationCube, spiralVase } from '../sim/samples';
 
 export interface HelixScreen {
@@ -21,6 +22,8 @@ export interface HelixScreen {
 
 export interface HelixOptions {
   canvas: HTMLCanvasElement;
+  /** Whose image it is from: each printer's has its own build (helix/build.sh) */
+  printer: KlipperPrinter;
   session: KlipperSession;
   /** Where the build is served (ending in /) */
   base?: string;
@@ -35,7 +38,7 @@ export function helixSupported(): { ok: boolean; why?: string } {
   return { ok: true };
 }
 
-/** Kiln's settings for the Creator 5 image, adjusted for the page */
+/** Kiln's settings for the printer's image, adjusted for the page */
 function pageSettings(kiln: Record<string, unknown>): Record<string, unknown> {
   const s = structuredClone(kiln) as Record<string, any>;
   // setup done (the printer's first boot asks; the page opens on the home screen)
@@ -43,6 +46,8 @@ function pageSettings(kiln: Record<string, unknown>): Record<string, unknown> {
   if (s.printers?.default) s.printers.default.wizard_completed = true;
   // the canvas is upright (the panel is mounted turned a quarter)
   s.display = { ...(s.display ?? {}), rotate: 0, rotation_probed: true };
+  // the mouse needs none of the panel's touch calibration
+  if (s.input) { delete s.input.calibration; delete s.input.touch_range; }
   // no first-run tour, no telemetry from the simulator
   s.tour = { completed: true, last_seen_version: 2 };
   s.telemetry_enabled = false;
@@ -54,7 +59,10 @@ function pageSettings(kiln: Record<string, unknown>): Record<string, unknown> {
 
 let started = false;
 
-const CONFIG = '/data/helixscreen/config';
+// Where each printer's build keeps its settings (a browser database each),
+// and what its files are called next to the other's (py/stage_helix.sh)
+const HOME = { creator5pro: '/data/helixscreen', ad5x: '/data/helixscreen-ad5x' };
+const SUFFIX = { creator5pro: '', ad5x: '-ad5x' };
 
 /**
  * HelixScreen's config directory kept in the browser's IndexedDB: settings,
@@ -63,7 +71,7 @@ const CONFIG = '/data/helixscreen/config';
  * change (a new sim release); returns the function that saves the directory,
  * or null where the build or the browser can't keep it.
  */
-async function keepConfig(FS: any, settings: string): Promise<(() => void) | null> {
+async function keepConfig(FS: any, CONFIG: string, settings: string): Promise<(() => void) | null> {
   const IDBFS = FS.filesystems?.IDBFS;
   const sync = (load: boolean) => new Promise<void>((ok, fail) => FS.syncfs(load, (e: unknown) => (e ? fail(e) : ok())));
   let kept = false;
@@ -103,14 +111,14 @@ const BOOTED_AGO = 3 * 86400 + 5 * 3600; // the host has been up a few days
  * the board (/proc/device-tree, /proc/cpuinfo, the eMMC in /sys) for About,
  * the uptime, and a USB stick in its port with a few sliced files on it
  */
-function simHost(FS: any) {
+function simHost(FS: any, device: SimDevice) {
   const put = (p: string, data: string | Uint8Array) => {
     FS.mkdirTree(p.slice(0, p.lastIndexOf('/')));
     FS.writeFile(p, data);
   };
-  put('/proc/device-tree/compatible', 'flashforge,creator5\0ingenic,x2600\0');
-  put('/proc/device-tree/model', 'Flashforge Creator 5 Pro\0');
-  put('/proc/cpuinfo', 'system type\t\t: X2600\nmachine\t\t\t: Flashforge Creator 5 Pro\nprocessor\t\t: 0\ncpu model\t\t: Ingenic XBurst V0.0  FPU V0.0\nBogoMIPS\t\t: 1196.85\n\nprocessor\t\t: 1\ncpu model\t\t: Ingenic XBurst V0.0  FPU V0.0\nBogoMIPS\t\t: 1196.85\n');
+  put('/proc/device-tree/compatible', device.compatible);
+  put('/proc/device-tree/model', `${device.name}\0`);
+  put('/proc/cpuinfo', `system type\t\t: X2600\nmachine\t\t\t: ${device.name}\nprocessor\t\t: 0\ncpu model\t\t: Ingenic XBurst V0.0  FPU V0.0\nBogoMIPS\t\t: 1196.85\n\nprocessor\t\t: 1\ncpu model\t\t: Ingenic XBurst V0.0  FPU V0.0\nBogoMIPS\t\t: 1196.85\n`);
   put('/proc/cmdline', 'console=ttyS3,115200 mem=256M rootwait\n');
   put('/proc/uptime', `${BOOTED_AGO}.00 ${BOOTED_AGO}.00\n`);
   put('/sys/block/mmcblk0/size', '15269888\n');
@@ -118,7 +126,7 @@ function simHost(FS: any) {
   put('/sys/block/mmcblk0/device/name', '8GTF4R\n');
   put('/sys/block/mmcblk0/device/manfid', '0x000015\n');
   // the stick: sliced files the printer can copy and print
-  const cx = 130, cy = 130;
+  const [cx, cy] = device.center;
   put('/media/usb0/usb_cube_15mm.gcode', calibrationCube(cx, cy, 15, 15));
   put('/media/usb0/usb_vase.gcode', spiralVase(cx, cy, 20, 30));
   put('/media/usb0/projects/usb_cube_10mm.gcode', calibrationCube(cx, cy, 10, 3));
@@ -128,12 +136,13 @@ export async function startHelixScreen(o: HelixOptions): Promise<HelixScreen> {
   if (started) throw new Error('HelixScreen runs once per page');
   started = true;
   const base = o.base ?? `${import.meta.env.BASE_URL}helix/`;
+  const suffix = SUFFIX[o.printer], home = HOME[o.printer];
   o.onStage?.('Loading HelixScreen…');
   const [factory, index, blob, kiln] = await Promise.all([
-    import(/* @vite-ignore */ `${base}helix-screen.mjs`).then((m) => m.default),
-    fetch(`${base}helix-assets.json`).then((r) => r.json() as Promise<[string, number, number][]>),
-    fetch(`${base}helix-assets.bin`).then((r) => r.arrayBuffer()),
-    fetch(`${base}settings.json`).then((r) => r.json()),
+    import(/* @vite-ignore */ `${base}helix-screen${suffix}.mjs`).then((m) => m.default),
+    fetch(`${base}helix-assets${suffix}.json`).then((r) => r.json() as Promise<[string, number, number][]>),
+    fetch(`${base}helix-assets${suffix}.bin`).then((r) => r.arrayBuffer()),
+    fetch(`${base}settings${suffix}.json`).then((r) => r.json()),
   ]);
   const bytes = new Uint8Array(blob);
 
@@ -182,18 +191,18 @@ export async function startHelixScreen(o: HelixOptions): Promise<HelixScreen> {
         FS.writeFile(p, bytes.subarray(off, off + len));
       }
       // as Kiln's S70helixscreen: data, config and cache directories
-      FS.mkdirTree('/data/helixscreen/config');
-      FS.mkdirTree('/data/helixscreen/cache');
+      FS.mkdirTree(`${home}/config`);
+      FS.mkdirTree(`${home}/cache`);
       Object.assign(m.ENV, {
-        HOME: '/data/helixscreen',
+        HOME: home,
         HELIX_DATA_DIR: '/helix',
-        HELIX_CONFIG_DIR: '/data/helixscreen/config',
-        HELIX_CACHE_DIR: '/data/helixscreen/cache',
+        HELIX_CONFIG_DIR: `${home}/config`,
+        HELIX_CACHE_DIR: `${home}/cache`,
         HELIX_DISABLE_AUTO_UPDATES: '1',
         // keys typed elsewhere on the page stay there
         SDL_EMSCRIPTEN_KEYBOARD_ELEMENT: `#${o.canvas.id}`,
       });
-      simHost(FS);
+      simHost(FS, DEVICES[o.printer]);
       FS.chdir('/helix');
     }],
   });
@@ -205,7 +214,7 @@ export async function startHelixScreen(o: HelixOptions): Promise<HelixScreen> {
     try { M.FS.writeFile('/proc/uptime', `${t} ${t}\n`); } catch { /* gone */ }
   }, 1000);
   // the config directory outlives the page, as the printer's /data does
-  const save = await keepConfig(M.FS, JSON.stringify(pageSettings(kiln), null, 2));
+  const save = await keepConfig(M.FS, `${home}/config`, JSON.stringify(pageSettings(kiln), null, 2));
   if (save) {
     const saving = setInterval(() => (live ? save() : clearInterval(saving)), 5000);
     addEventListener('pagehide', () => { if (live) save(); });
