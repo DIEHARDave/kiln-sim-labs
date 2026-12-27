@@ -3,9 +3,10 @@
 //
 // Coordinates: printer X -> three x, printer Y -> three -z, printer Z ->
 // three y (up). The nozzle stays at a fixed height; the bed sits Z below
-// it, carrying the printed part. The Creator 5 Pro has its own detailed
-// model (creator5.ts), a delta has deltaview.ts (its bed stays put, the
-// head moves in Z); other printers get the generic one here.
+// it, carrying the printed part. The Creator 5 Pro and the AD5X have their
+// own detailed models (creator5.ts, ad5x.ts), a delta has deltaview.ts (its
+// bed stays put, the head moves in Z); other printers get the generic one
+// here.
 //
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
@@ -13,6 +14,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Deposit, SimPrinter } from '../sim/printer';
+import { AD5XModel } from './ad5x';
 import { Creator5Model } from './creator5';
 import { Christmas } from '../xmas/snow';
 import { DeltaModel } from './deltaview';
@@ -136,6 +138,7 @@ export class PrinterScene {
   private build(): void {
     if (this.printer.profile.id === 'creator5pro') this.buildModel(new Creator5Model(this.printer.profile));
     else if (this.printer.profile.kinematics === 'delta') this.buildModel(new DeltaModel(this.printer.profile));
+    else if (this.printer.profile.id === 'ad5x') this.buildModel(new AD5XModel(this.printer.profile));
     else this.buildGeneric();
     // the extruded part
     this.active = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.mat(this.filamentColor, { roughness: 0.5 }));
@@ -283,7 +286,8 @@ export class PrinterScene {
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * this.camera.aspect);
     // a tall delta fills its sphere top to bottom: no closer than the sphere
     const dist = (sphere.radius / Math.sin(Math.min(vfov, hfov) / 2)) * (this.model?.fixedBed ? 1.02 : 0.9);
-    // the Creator 5's door is on -Y (three +z): from there, a little toward the docks (+X)
+    // the Creator 5's and the AD5X's doors are on -Y (three +z): from there, a little toward
+    // +X (the docks; the AD5X's IFS and spools)
     const dir = (this.model ? new THREE.Vector3(0.45, 0.5, 1) : new THREE.Vector3(1, 0.45, 0.45)).normalize();
     this.controls.target.copy(sphere.center);
     this.camera.position.copy(sphere.center).addScaledVector(dir, dist);

@@ -132,7 +132,7 @@ const C = {
 const SPOOLS = [0xd2702e, 0x5d7a55, 0x8f84d6, 0xc3c5c8];
 
 // Merges static geometry per material into one mesh each
-class Batch {
+export class Batch {
   private parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
 
   add(geom: THREE.BufferGeometry, mat: THREE.Material, matrix?: THREE.Matrix4): void {
@@ -192,11 +192,11 @@ class Batch {
   }
 }
 
-function mat(color: number, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
+export function mat(color: number, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.2, ...extra });
 }
 
-function glass(color: number, opacity: number) {
+export function glass(color: number, opacity: number) {
   return new THREE.MeshStandardMaterial({
     color,
     transparent: true,
@@ -209,7 +209,7 @@ function glass(color: number, opacity: number) {
 }
 
 // A fan: a frame ring and blades turning about the local y axis
-function makeFan(radius: number, frameM: THREE.Material, bladeM: THREE.Material, blades = 7): { fan: THREE.Group; rotor: THREE.Group } {
+export function makeFan(radius: number, frameM: THREE.Material, bladeM: THREE.Material, blades = 7): { fan: THREE.Group; rotor: THREE.Group } {
   const fan = new THREE.Group();
   const b = new Batch();
   b.add(new THREE.TorusGeometry(radius, radius * 0.1, 6, 24).rotateX(Math.PI / 2), frameM);
