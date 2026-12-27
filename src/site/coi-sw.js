@@ -16,7 +16,10 @@ self.addEventListener('fetch', (e) => {
   if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
   if (new URL(req.url).origin !== self.location.origin) return;
   e.respondWith((async () => {
-    const r = await fetch(req);
+    // the page itself always asks the server: a copy the browser kept (GitHub
+    // Pages allows 10 minutes) names program files the next deploy removed
+    const r = req.mode === 'navigate'
+      ? await fetch(req, { cache: 'no-cache' }).catch(() => fetch(req)) : await fetch(req);
     if (r.status === 0) return r;
     const headers = new Headers(r.headers);
     headers.set('Cross-Origin-Opener-Policy', 'same-origin');

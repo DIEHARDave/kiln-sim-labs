@@ -4,6 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Kiln printer simulator</title>
+    <script>
+      // A page the browser kept from before an update names files that are
+      // gone: load it again, from the server (once, not in a loop)
+      (() => {
+        const again = () => {
+          try {
+            if (Date.now() - Number(sessionStorage.getItem('kiln-sim-stale')) < 60000) return;
+            sessionStorage.setItem('kiln-sim-stale', String(Date.now()));
+          } catch { return; }
+          location.reload();
+        };
+        addEventListener('error', (e) => {
+          if (e.target instanceof HTMLScriptElement || e.target instanceof HTMLLinkElement) again();
+        }, true);
+        addEventListener('vite:preloadError', again); // the program after the choice (src/start.ts)
+      })();
+    </script>
   </head>
   <body>
     <header class="top">
