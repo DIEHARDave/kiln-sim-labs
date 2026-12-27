@@ -59,11 +59,6 @@ const server = {
   // its Moonraker's HTTP API: the G-code files (the worker's uploads, a
   // print's file)
   '/moonraker/': { target: `http://127.0.0.1:${port('KS_MOONRAKER', 7125)}`, rewrite: (p: string) => p.replace(/^\/moonraker/, '') },
-  // the Sovol M1D (server/native/m1drun.sh): its touchscreen (m1dpanel.py),
-  // its world's controls and its own Moonraker
-  '/m1d-screen/': helixScreen('/m1d-screen/', port('KS_M1D_SCREEN', 7188)),
-  '/m1d-native/': { target: `http://127.0.0.1:${port('KS_M1D_NATIVE', 7184)}`, rewrite: (p: string) => p.replace(/^\/m1d-native/, '') },
-  '/m1d-moonraker/': { target: `http://127.0.0.1:${port('KS_M1D_MOONRAKER', 7125)}`, ws: true, rewrite: (p: string) => p.replace(/^\/m1d-moonraker/, '') },
 };
 
 export default defineConfig({

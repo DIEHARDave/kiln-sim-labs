@@ -361,8 +361,9 @@ export const SOVOL_M1D: PrinterProfile = {
 // The emulated deltas, by ?printer=
 export const FLSUN_DELTAS = [FLSUN_T1, FLSUN_V400];
 // the printers the emulated page boots on boards of their own (profile.board)
+// (not SOVOL_M1D: what runs its boards and klippy isn't here, README.md)
 export const BOARD_PROFILES: PrinterProfile[] = [...FLSUN_DELTAS, PROFILES.find((p) => p.id === 'ad5x')!,
-  PROFILES.find((p) => p.id === 'u1')!, SOVOL_M1D];
+  PROFILES.find((p) => p.id === 'u1')!];
 
 /** Where a sample print goes: the bed's middle (a delta's is X0 Y0) */
 export function bedCenter(p: PrinterProfile): [number, number] {
