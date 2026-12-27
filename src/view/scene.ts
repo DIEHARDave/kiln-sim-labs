@@ -14,7 +14,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Deposit, SimPrinter } from '../sim/printer';
-import { AD5XModel, AD5X_SPOOLS } from './ad5x';
+import { AD5XModel } from './ad5x';
 import { Creator5Model } from './creator5';
 import { Christmas } from '../xmas/snow';
 import { DeltaModel } from './deltaview';
@@ -22,6 +22,7 @@ import { DeltaModel } from './deltaview';
 // A printer-specific model: its parts the scene moves and lights
 type PrinterModel = Pick<Creator5Model, 'root' | 'bed' | 'beam' | 'head' | 'bedHeat' | 'nozzleTip' | 'fanBlades' | 'nozzleY' | 'partY'> & {
   fixedBed?: boolean; // the bed doesn't move in Z (a delta)
+  toolColors?: number[]; // each tool's (or slot's) filament, for the lines it lays
   update(pos: ArrayLike<number>, dt: number, printer: SimPrinter): void;
 };
 
@@ -71,6 +72,10 @@ export class PrinterScene {
   private tmp = new THREE.Object3D();
   private color = new THREE.Color();
   filamentColor = COLORS.filament;
+  // A USB camera in the chamber (the Peripherals card): high in the front,
+  // looking down at the bed; its picture in a render target
+  private chamberCam = new THREE.PerspectiveCamera(68, 4 / 3, 1, 5000);
+  private chamberRT: THREE.WebGLRenderTarget | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -105,6 +110,7 @@ export class PrinterScene {
     this.build();
     this.resetPart();
     this.frameCamera();
+    this.placeChamberCam();
     this.dressUp();
   }
 
@@ -123,6 +129,37 @@ export class PrinterScene {
     if (this.christmasStill === null || !this.printer) return;
     this.christmas = new Christmas(this.root, this.christmasStill);
     this.scene.add(this.christmas.root);
+  }
+
+  // inside the printer's box, near its top front, aimed at the bed's middle
+  private placeChamberCam(): void {
+    this.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.root);
+    const c = box.getCenter(new THREE.Vector3());
+    const s = box.getSize(new THREE.Vector3());
+    this.chamberCam.position.set(c.x + s.x * 0.12, box.min.y + s.y * 0.72, c.z + s.z * 0.34);
+    this.chamberCam.lookAt(c.x, box.min.y + s.y * 0.12, c.z);
+    this.chamberCam.updateProjectionMatrix();
+  }
+
+  /** The chamber camera's picture, w x h RGBA, top row first */
+  chamberFrame(w: number, h: number): Uint8ClampedArray {
+    if (!this.chamberRT || this.chamberRT.width !== w || this.chamberRT.height !== h) {
+      this.chamberRT?.dispose();
+      this.chamberRT = new THREE.WebGLRenderTarget(w, h);
+      this.chamberRT.texture.colorSpace = THREE.SRGBColorSpace;
+    }
+    this.chamberCam.aspect = w / h;
+    this.chamberCam.updateProjectionMatrix();
+    const prev = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.chamberRT);
+    this.renderer.render(this.scene, this.chamberCam);
+    this.renderer.setRenderTarget(prev);
+    const px = new Uint8Array(w * h * 4);
+    this.renderer.readRenderTargetPixels(this.chamberRT, 0, 0, w, h, px);
+    const out = new Uint8ClampedArray(w * h * 4); // GL's rows run bottom up
+    for (let y = 0; y < h; y++) out.set(px.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+    return out;
   }
 
   private mat(color: number, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) {
@@ -146,8 +183,21 @@ export class PrinterScene {
     this.part.add(this.active);
   }
 
+  private powered = true;
+  /** The printer's power (the top bar's button): a model's touchscreen dark without it */
+  setPowered(on: boolean): void {
+    this.powered = on;
+    (this.model as { setPowered?: (on: boolean) => void } | null)?.setPowered?.(on);
+  }
+
+  /** The IFS's channels (Peripherals), for a model that shows its spools */
+  setLanes(lanes: { lane: number; loaded: boolean }[]): void {
+    (this.model as { setLanes?: (l: typeof lanes) => void } | null)?.setLanes?.(lanes);
+  }
+
   private buildModel(m: PrinterModel): void {
     this.model = m;
+    (m as { setPowered?: (on: boolean) => void }).setPowered?.(this.powered);
     this.nozzleY = m.nozzleY;
     this.bed = m.bed;
     this.beam = m.beam;
@@ -353,9 +403,10 @@ export class PrinterScene {
     this.lines.setMatrixAt(this.count, this.tmp.matrix);
     // slightly darker every other layer, so layers read
     const layer = Math.round(d.from[2] / LINE_H);
-    // (a printer that knows which spool: that one's color)
-    const spool = (d as { spool?: number }).spool;
-    this.color.setHex(spool === undefined ? this.filamentColor : AD5X_SPOOLS[spool]).multiplyScalar(layer % 2 ? 0.86 : 1);
+    // a line of a printer that knows which filament: in that one's color
+    const tool = (d as { tool?: number }).tool;
+    const tc = tool !== undefined ? this.model?.toolColors?.[tool] : undefined;
+    this.color.setHex(tc ?? this.filamentColor).multiplyScalar(layer % 2 ? 0.86 : 1);
     this.lines.setColorAt(this.count, this.color);
     this.count++;
   }

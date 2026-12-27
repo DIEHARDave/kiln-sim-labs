@@ -49,7 +49,7 @@ function pageSettings(kiln: Record<string, unknown>): Record<string, unknown> {
   // the mouse needs none of the panel's touch calibration
   if (s.input) { delete s.input.calibration; delete s.input.touch_range; }
   // no first-run tour, no telemetry from the simulator
-  s.tour = { completed: true, last_seen_version: 2 };
+  s.tour = { completed: true, last_seen_version: 1000 }; // newer than any build's
   s.telemetry_enabled = false;
   // the HelixPrint plugin installs on the printer's host, which the sim
   // hasn't got: its prompt stays away ("Don't ask again")

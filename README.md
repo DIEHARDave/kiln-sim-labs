@@ -72,6 +72,66 @@ never.
 - The readout over the 3D view shows the CoreXY motors' turn and step
   rates and, on the Creator 5, the belt speed against Kiln's open-loop
   speed cap.
+- The right column is cards (`src/cards.ts`; the top bar's **Cards**
+  menu shows, hides and folds them): the screen, klippy's **Console**,
+  **Simulator Settings** (speed, pause, and on an emulated printer its
+  config, its **Kiln OS build** (Release, Kiln's latest release tag, or Dev, a development branch: `py/stage.sh`, `public/klippy/builds.json`; the T1 and V400 are on Dev only until a release has them) and, with `server/`, the HelixScreen version), the motor model. Drag a card by the grip at its header's left (or press Up/Down on the grip) to change the order; the page remembers it.
+  The **Tests** card (emulated printers, with `server/`) runs tests in the
+  page itself, so the 3D view, the console and HelixScreen show them: a
+  test square, and a power cut in the 3rd layer then RESUME_INTERRUPTED
+  (it carries on across the reloads). `?test=print` or
+  `?test=power-resume` starts one.
+  The **Peripherals** card plugs hardware into the printer's host (the
+  emulated deltas and AD5X, and the emulated Creator 5 on Kiln OS's
+  config):
+  - a card reader (`src/emu/pn532.js`): a PN532 on a USB-serial adapter
+    (`/dev/ttyUSB0`), or a LaneTag Bridge, a PN532 and an HX711 scale on
+    USB (`/dev/ttyACM0`), with a spool tag to lay on it (OpenSpool, or a
+    blank NTAG215) and the weight on the scale;
+  - a Flashforge VDS filament dryer (`src/emu/vds.js`): two chambers, their
+    faults and the room's humidity. In the Creator 5's socket
+    (`/dev/ttyS3`), elsewhere on a USB to RS-485 adapter (`/dev/ttyUSB0`,
+    or `/dev/ttyUSB1` after a PN532);
+  - a USB camera (the deltas, with `server/`): the chamber from the 3D
+    view, served as Kiln serves a camera (`server/camera.py`) and listed in
+    Moonraker's webcams, so HelixScreen and slicers show it;
+  - the AD5X's IFS (`src/emu/ad5xifs.js`): its cable, its power, its four
+    spools (in, or run out) and its faults;
+  - the deltas' level switch, plugged in or not (Kiln OS's config).
+
+  Adding a reader or a dryer restarts the printer; plugging it in and out,
+  tags, weights and faults are live. They are the hardware only: no Klipper
+  add-on that reads them is part of the simulator. Add-ons go on top, as on
+  a printer: `KILN_SIM_ADDONS=<folder>[:<folder>...] py/stage.sh` lays each
+  folder over the printer's files: its modules in `klippy/extras/`, a Python
+  package of its own in `home/pyodide/`, and its config as
+  `config/kiln-sim-<name>.cfg`.
+  Their threads, clock and serial ports are the simulator's
+  (`py/kiln_shims.py`).
+  Pause holds the whole printer: the boards wait on klippy, so firmware,
+  klippy and the printer's clock all stop.
+- **Printer host** (the **Host load** card's header: T1 host or V400 host,
+  for the printer on the page, on or off) charges
+  klippy's own work to the printer's clock at that host's speed. In
+  lockstep the board waits while klippy works, as if the host were
+  infinitely fast; with a host chosen, the wall time klippy works between
+  pauses, times how much slower that host runs Python than this tab
+  (measured once in the tab against the printers' numbers:
+  `py/kiln_lockstep.py`, `server/README.md`), passes on the printer's
+  clock before klippy's commands go out. A host too slow for what klippy
+  runs is late with them, as on the printer ("Timer too close"). The
+  **Host load** card shows klippy's work per printer second as a share of
+  one of the host's cores (idle on the T1: about 7%, as measured on the
+  printer), and with `server/` Moonraker's and HelixScreen's load under
+  the same host's limits.
+- The top bar shows the page's version and build commit, and on the
+  Klipper and emulated printers a power button: it pulls the plug. The
+  printer stops dead mid-move with no shutdown, and what its disk held
+  (`~/printer_data`, the G-code files: `src/emu/disk.ts`) is kept in the
+  browser (`src/power.ts`) until it is plugged back in, when it boots on
+  that disk. Off stays off across a reload. On the FLSun deltas Kiln's
+  power-loss recovery then offers the interrupted print
+  (`RESUME_INTERRUPTED`), as on the printer.
 
 ## The motor model
 
@@ -323,6 +383,77 @@ reports contact at z 0.000 and -0.008, G1 E10 moves 10 mm, and DUMP_TMC
 reads version 0x21. In the page, `/?engine=emulated&printer=flsunv400`
 runs it (the same view, scaled by its geometry); G28 homes to Z417 and a
 square at Z40 prints.
+
+The deltas run the bare hardware config. `&config=kiln` runs Kiln OS's
+config of that printer (its `PRINT_START`, macros and extras), staged from
+a Kiln OS tree with the FLSun printers (`py/kiln_flsun_config.py`,
+`KILN_FLSUN=<tree> py/stage.sh`; no Kiln OS release has them yet). The page gives klippy the
+printer's stock host name (`FLSunT1Pro`, `flsun-v400`).
+
+With `server/` running (`docker compose -f server/docker-compose.yml up -d
+--build`, `server/README.md`), an emulated printer also has a real
+Moonraker on the LAN (:7125, OctoPrint-compatible: OrcaSlicer's **Upload
+and Print** starts the print in the tab) and the real HelixScreen in its
+bezel. Without it the page is as before; the kilnos.org build never
+looks for it.
+Its **Printer host** setting puts Moonraker and HelixScreen under the CPU
+and memory of the T1's or the V400's host (measured on them), and the
+**Host load** card shows their load against it (`server/README.md`).
+
+### The Flashforge AD5X's two boards
+
+The AD5X's main board and toolhead board are the same N32G455 as the
+Creator 5's heater and toolhead boards: `kiln-ad5x-mainboard` and
+`kiln-ad5x-eboard` (`qemu/hw/arm/kiln_n32g455.c`) run Kiln OS's own
+builds for them (`klipper/mcu-firmware/`, staged as
+`public/fw/ad5x-mainboard.bin` and `ad5x-eboard.bin` by `py/stage.sh`).
+The main board steps the CoreXY motors and Z through TMC2209s on
+single-wire UARTs, heats the bed and reads the Y and Z switches and the
+bed weighing board's probe line; the toolhead board heats the hotend
+behind its 24 V switch and steps the extruder. What crosses between them
+is `src/emu/ad5xworld.js`: the X switch is on the toolhead board, set
+from the head's place on the main board. It also answers for the weighing
+board on its host UART (tare, read: the nozzle's push on the bed), and is
+the cutter, the lever at the frame's front left: the head touches it at
+x 12 and has it fully in at x -1.3, and its Hall sensor (eboard PA2) rises
+from 0.50 to 1.0, most of it at the end, as measured on one printer
+(kilnos-labs/kiln-os#120). KILN_CUT_CALIBRATE starts at x 4, where that
+lever is well touched, so it refuses here as it did there (v1.3.0).
+
+Klippy runs Kiln OS's AD5X config (`py/kiln_ad5x_config.py`), from the
+Kiln OS release tree the Creator 5's comes from; there is no
+bare-hardware config. In the page: `?engine=emulated&printer=ad5x`.
+
+Its IFS is on Flashforge's firmware, as Kiln OS drives it by default
+(`src/emu/ad5xifs.js`, for `ifs.py`'s serial mode): four channels, each
+with a strand that feeds and pulls move. One fed to the head reads on the
+head's filament sensor (the toolhead board's ADC on PA3), and the extruder
+carries it in its gears. At the bottom of the cutter's lever the blade
+cuts it 25 mm past the sensor, so the IFS's stock 60 mm pull clears it.
+The Peripherals card has the IFS's cable, its power, its four spools and
+its faults. A spool that runs out empties its channel at once; the strand's
+end follows the extruder through the tube, and the head's sensor clears when
+it has passed. A channel can jam (the IFS stalls, state 127), and the IFS
+can fail to home (state 126). With the cable out its port stays, silent.
+Kiln OS's own firmware for the IFS (`ifs.py`'s MCU mode) isn't emulated.
+The 3D view draws the printer from photos of it (`src/view/ad5x.ts`); a
+spool shows where its channel holds one.
+
+Without the browser, on a Kiln OS tree (a check before a release):
+
+```sh
+KILN=<Kiln OS tree> node --experimental-wasm-jspi spike/lockstep_ad5x.mjs public/qemu/qemu-system-arm.js public/fw
+```
+
+It homes, heats, loads, changes and unloads filament, and exits with 1 if a
+step goes wrong. `STEPS` is a list of its own: G-code, spools that run out,
+IFS faults, waits (the script's head has them all). It needs `public/` as
+`py/stage.sh` makes it, and Node 24 or later.
+
+Natively: run each board with `KILN_VCLOCK=<file> -icount
+shift=0,align=off,sleep=on` on a pty, and klippy on the main board's
+clock (`KILN_VCLOCK=<main board's file>`); the X switch has no host
+there (home X in the page, or `SET_KINEMATIC_POSITION`).
 
 ### Firmware images
 

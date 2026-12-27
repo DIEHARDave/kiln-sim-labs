@@ -25,7 +25,8 @@ const QUANTUM = 0.002;
  * @param {{ path: string, answer: (line: string) => string }[]} [o.devices]  serial devices that answer
  *   lines of text at once (the AD5X's bed weighing board)
  * @param {Record<string, Uint8Array>} o.files  path -> contents: the klippy tree under /klippy,
- *   /klippy/chelper/c_helper.so, /home/pyodide/greenlet.py, /home/pyodide/kiln_lockstep.py, the config
+ *   /klippy/chelper/c_helper.so, /home/pyodide/greenlet.py, /home/pyodide/kiln_lockstep.py and
+ *   kiln_shims.py, the config
  * @param {(s: string) => void} [o.onResponse]  klippy's G-code responses
  * @param {(status: Record<string, Record<string, unknown>>) => void} [o.onStatus]  klippy's objects'
  *   status, every 0.25 s of printer time (kiln_lockstep.py)
@@ -35,9 +36,15 @@ const QUANTUM = 0.002;
  *   with the time it will run to (s); may wait (to hold the printer to wall time)
  * @param {(msg: Record<string, unknown>) => void} [o.onApi]  messages from Klipper's API server
  *   (webhooks: responses, subscriptions' updates), as Moonraker receives them; with it, klippy
- *   gets one API client on /dev/kiln-api (kiln_lockstep.py) and api() sends it requests
+ *   gets one API client on /dev/kiln-api (kiln_lockstep.py) and api() sends it requests;
+ *   apiReset() ends that client (a new Moonraker connection: the next request gets a new one)
+ * @param {() => void} [o.onKlippyStart]  a new klippy started (FIRMWARE_RESTART too)
+ * @param {(here: number, host: number) => void} [o.onKlippyLoad]  klippy's load every 0.5 s of
+ *   printer time: its work here, and as charged to the printer host (-1: none), over that time
+ * @param {(name: string) => Promise<Uint8Array | null>} [o.fetchGcode]  a G-code file from a real
+ *   Moonraker's gcodes folder (null: none); given, a print fetches its file first (kiln_lockstep.py)
  */
-export async function setupKlippyHost({ py, board, boards, devices = [], files, onResponse = () => {}, onStatus = () => {}, pace, world, onApi }) {
+export async function setupKlippyHost({ py, board, boards, devices = [], files, onResponse = () => {}, onStatus = () => {}, pace, world, onApi, onKlippyStart, fetchGcode, onKlippyLoad }) {
   boards = boards ?? [{ board, path: '/dev/kiln' }];
   const FS = py.FS;
   for (const [path, data] of Object.entries(files)) {
@@ -143,7 +150,11 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
     FS.registerDevice(api, {
       open() {}, close() {},
       read(stream, buffer, offset, length) {
-        if (!abuf.length && aq.length) abuf = aq.shift();
+        if (!abuf.length && aq.length) {
+          const next = aq.shift();
+          if (next === null) return 0; // the end of the stream: the client closes
+          abuf = next;
+        }
         if (!abuf.length) throw new FS.ErrnoError(EAGAIN);
         const n = Math.min(length, abuf.length);
         buffer.set(abuf.subarray(0, n), offset);
@@ -194,8 +205,25 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
       return T0 + now();
     },
   };
+  if (onKlippyStart) host.klippyStarted = onKlippyStart;
+  if (fetchGcode) {
+    // Moonraker's copy of `name` to `path` in klippy's FS; whether there was one
+    host.fetchGcode = async (name, path) => {
+      const data = await fetchGcode(name);
+      if (!data) return false;
+      FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+      FS.writeFile(path, data);
+      return true;
+    };
+  }
+  host.chargeHost = null; // the printer host klippy's work is charged as (kiln_lockstep.py)
+  if (onKlippyLoad) host.klippyLoad = onKlippyLoad;
   globalThis.kilnHost = host;
   return {
+    /** Charge klippy's work to the printer's clock as on this host ('t1', 'v400'), or not (null) */
+    setChargeHost(h) {
+      host.chargeHost = h;
+    },
     /** Queue a line of G-code, as typed at klippy's terminal */
     gcode(line) {
       for (const l of String(line).split('\n')) if (l.trim()) gq.push(l.trim() + '\n');
@@ -208,10 +236,17 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
       boards.forEach(({ board: bd }) => bd.setFlag(ATTENTION, true));
       wake();
     },
-    /** Run klippy on `config` (a path in Pyodide's FS); resolves when it exits */
-    run(config) {
+    /** End the API client: the next request gets a new one (a new Moonraker connection) */
+    apiReset() {
+      aq.push(null);
+      boards.forEach(({ board: bd }) => bd.setFlag(ATTENTION, true));
+      wake();
+    },
+    /** Run klippy on `config` (a path in Pyodide's FS) as `hostname`; resolves when it exits */
+    run(config, hostname) {
       const run = py.pyimport('kiln_lockstep').run;
-      return run.callPromising(config);
+      // (no host name: as before, for a kiln_lockstep.py without it)
+      return hostname ? run.callPromising(config, hostname) : run.callPromising(config);
     },
   };
 }

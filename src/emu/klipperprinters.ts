@@ -87,7 +87,7 @@ const ad5x: KlipperPrinterSetup = {
     { name: 'ad5x-ifs', path: '/dev/ttyS4', load: () => import('../mcu/wasm/ad5x-ifs.mjs'), wasm: adIfsWasm, dict: () => import('../mcu/wasm/ad5x-ifs.dict?raw') },
   ],
   async world([main, eboard, ifs]) {
-    const { AD5XWorld } = await import('./ad5xworld.js');
+    const { AD5XWorld } = await import('./ad5xklipper.js');
     const w = new AD5XWorld({ main, eboard, ifs, path: true });
     return {
       world: {

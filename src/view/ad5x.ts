@@ -4,7 +4,9 @@
 // Sizes: the frame's from Flashforge's published frame model, the
 // enclosure's from the sizes of its printed parts, the rest measured in
 // photos (about +/- 3 mm in width and height, more in depth). The shapes
-// here are our own.
+// here are our own. The badge, the pillars' holes, the
+// perforated grilles and the touchscreen's page are DIEHARDave's, from his
+// model of it.
 //
 // Printer X to the right, Y to the back, h up from the table; three's
 // x, -z and y (scene.ts). The plate's top is at h 300 with Z 0.
@@ -53,6 +55,8 @@ export interface Filaments {
 }
 
 type V = [number, number, number]; // printer X, Y, h
+/** The spools' axles, slots 1-4: front top, front bottom, back top, back bottom */
+export const SPOOLS = HOLDERS.map(([Y, H]) => ({ Y, H }));
 const at = ([x, y, h]: V) => new THREE.Vector3(x, h, -y);
 
 function roundRect<T extends THREE.Path>(p: T, x0: number, x1: number, y0: number, y1: number, r: number): T {
@@ -90,6 +94,98 @@ function leg(cx: number, cy: number, sx: number, sy: number, w: number, d: numbe
   s.quadraticCurveTo(...p(0, 0), ...p(r, 0));
   return s;
 }
+
+// A canvas texture, drawn once (none where there's no DOM, as in the tests)
+function canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.Texture | null {
+  if (typeof document === 'undefined') return null;
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  draw(ctx);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+const text = (s: string, w: number, h: number, font: string, color: string, mark = false) =>
+  canvasTexture(w, h, (c) => {
+    c.fillStyle = color;
+    c.font = font;
+    c.textBaseline = 'middle';
+    let x = 0;
+    if (mark) {
+      // Flashforge's mark: a slanted diamond with a notch
+      const s2 = h * 0.38;
+      c.beginPath();
+      c.moveTo(s2, h / 2 - s2); c.lineTo(2 * s2, h / 2); c.lineTo(s2, h / 2 + s2); c.lineTo(0, h / 2);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#18191c';
+      c.fillRect(s2 * 0.75, h / 2 - s2 * 0.5, s2 * 0.5, s2);
+      c.fillStyle = color;
+      x = 2.5 * s2;
+    }
+    c.fillText(s, x, h / 2 + 2);
+  });
+
+// rows of holes down a post's face (transparent between them)
+const holesTexture = () => canvasTexture(32, 512, (c) => {
+  c.fillStyle = '#060607';
+  for (let y = 18; y < 512; y += 26) {
+    c.beginPath();
+    c.arc(16, y, 4.5, 0, Math.PI * 2);
+    c.fill();
+  }
+});
+
+// a perforated grille: rows of round holes in a black frame
+const perfTexture = () => canvasTexture(128, 256, (c) => {
+  c.fillStyle = '#16171a';
+  c.fillRect(0, 0, 128, 256);
+  c.fillStyle = '#050506';
+  for (let y = 10; y < 250; y += 9) for (let x = 10 + ((y / 9) % 2) * 4; x < 120; x += 9) {
+    c.beginPath();
+    c.arc(x, y, 3, 0, Math.PI * 2);
+    c.fill();
+  }
+});
+
+// the touchscreen's home page: icons down the left, the printer in the
+// middle, the two temperatures on the right
+const screenTexture = () => canvasTexture(400, 240, (c) => {
+  c.fillStyle = '#0d0f12';
+  c.fillRect(0, 0, 400, 240);
+  c.fillStyle = '#171a1f';
+  c.fillRect(0, 0, 52, 240);
+  c.fillStyle = '#3d8bfd';
+  c.beginPath(); c.arc(26, 30, 9, 0, Math.PI * 2); c.fill();
+  c.fillStyle = '#8a93a3';
+  for (const y of [72, 112, 152, 192]) { c.beginPath(); c.arc(26, y, 8, 0, Math.PI * 2); c.fill(); }
+  c.fillStyle = '#aab2bf';
+  c.font = '14px sans-serif';
+  c.fillText('AD5X', 64, 20);
+  // the printer
+  c.strokeStyle = '#c9ced6';
+  c.lineWidth = 4;
+  c.strokeRect(150, 60, 90, 100);
+  c.fillStyle = '#c9ced6';
+  c.fillRect(185, 72, 20, 26);
+  c.fillStyle = '#b59c55';
+  c.fillRect(160, 140, 70, 6);
+  c.fillStyle = '#aab2bf';
+  c.font = '13px sans-serif';
+  c.fillText('AD5X', 180, 185);
+  c.font = '16px sans-serif';
+  for (const [y, t] of [[78, '25°C'], [140, '25°C']] as const) {
+    c.fillStyle = '#171a1f';
+    c.fillRect(300, y - 22, 84, 40);
+    c.fillStyle = '#e5e9f0';
+    c.fillText(t, 320, y + 4);
+  }
+});
 
 function label(text: string, w: number, h: number, color = '#d7d4d7', size = 0.8, font = '700'): THREE.Mesh {
   const c = document.createElement('canvas');
@@ -138,6 +234,8 @@ export class AD5XModel {
   fanBlades!: THREE.Group;
   nozzleY = NOZZLE;
   partY = 0;
+  /** each slot's filament, for the lines it lays (scene.ts) */
+  toolColors = [...AD5X_SPOOLS];
 
   private m = {
     steel: mat(COLOR.steel, { roughness: 0.6, metalness: 0.15, side: THREE.DoubleSide }),
@@ -183,6 +281,8 @@ export class AD5XModel {
   private tipsAt: (number | null)[] = [];
   private curves: THREE.Curve<THREE.Vector3>[] = [];
   private closed = true;
+  private screenFace: THREE.Mesh | null = null;
+  private lanes: boolean[] | null = null;
 
   constructor(_profile: PrinterProfile) {
     this.bedHeat = mat(COLOR.pei, { roughness: 0.75, metalness: 0.15, emissive: new THREE.Color(0xff3300), emissiveIntensity: 0 });
@@ -199,6 +299,10 @@ export class AD5XModel {
     const lamp = new THREE.PointLight(0xffffff, 1.4, 700, 0.6);
     lamp.position.set(CX, F.top - 30, -F.y0 - 60);
     this.root.add(lamp);
+    // and a soft one behind it: the back is black on black otherwise
+    const rear = new THREE.PointLight(0xdfe6f0, 0.9, 0, 0);
+    rear.position.set(CX - 300, 700, -F.y1 - 900);
+    this.root.add(rear);
     this.root.add(this.bed, this.beam, this.head, this.enclosure);
   }
 
@@ -209,6 +313,16 @@ export class AD5XModel {
     this.hoseAt.set(NaN, NaN);
   }
   get enclosed(): boolean { return this.closed; }
+
+  // A flat picture on a face: `at` is its middle (three's x, h, z)
+  private decal(tex: THREE.Texture | null, w: number, h: number, x: number, y: number, z: number, turn = 0, transparent = true): THREE.Mesh | null {
+    if (!tex) return null;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent, roughness: 0.6, metalness: 0.1, depthWrite: !transparent }));
+    m.position.set(x, y, z);
+    m.rotation.y = turn;
+    this.root.add(m);
+    return m;
+  }
 
   private frame(): void {
     const b = new Batch(), { steel, plastic, black, rod } = this.m;
@@ -246,23 +360,23 @@ export class AD5XModel {
     const name = label('AD5X', 46, 14);
     name.position.set(23, 397, -F.y0 + 0.2);
     this.root.add(name);
+    this.decal(text('FLASHFORGE', 720, 96, 'bold 78px "Noto Sans", "Arial Black", sans-serif', '#bfc1c6', true), 150, 20, 118, 25, -F.y0 + 1);
+    const holes = holesTexture();
+    for (const x of [F.x0 + 30, F.x1 - 30]) this.decal(holes, 9, 320, x, 212, -F.y0 - 1.8);
+    for (const y of [F.y0 + 30, F.y1 - 30]) this.decal(holes, 9, 320, F.x0 + 1.8, 212, -y, -Math.PI / 2);
   }
 
   private rearBay(): void {
-    const b = new Batch(), { plastic, steel, black, gray } = this.m;
+    const b = new Batch(), { plastic, black, gray } = this.m;
     const y = 268, back = F.y1 - 6;
     b.box(plastic, F.x0 + 27, 75, y, back, F.base, 296); // left of the Z screw
     b.box(plastic, 151, F.x1 - 38, y, back, F.base, 296);
     b.box(plastic, 75, 151, back - 8, back, F.base, 296);
     for (const [h0, h1] of [[66, 154], [190, 288]]) {
-      b.box(black, 208, 257, y - 1, y + 1, h0, h1);
-      for (let h = h0 + 5; h < h1 - 2; h += 7) b.box(plastic, 211, 254, y - 2, y, h, h + 2.5);
+      this.decal(perfTexture(), 49, h1 - h0, 232.5, (h0 + h1) / 2, -y + 0.6, 0, false);
+      b.box(black, 184, 206, y - 6, y, (h0 + h1) / 2 - 12, (h0 + h1) / 2 + 4); // its latch
     }
-    // the rear cover's upper part, with louvers over the motors
-    const cover = roundRect(new THREE.Shape(), F.x0 + 28, F.x1 - 28, 296, 374, 3);
-    for (let x = 160; x < 252; x += 11) cover.holes.push(roundRect(new THREE.Path(), x, x + 5, 330, 368, 2));
-    b.add(facing(cover, back - 2, 2), steel);
-    b.box(steel, F.x0 + 28, F.x1 - 28, back, back + 1.5, F.base, 296);
+    this.back(b, back);
     // the purge box on it, its flap, and the chute's outlet behind
     const box = roundRect(new THREE.Shape(), 29, 66, 249, 300, 3);
     box.holes.push(roundRect(new THREE.Path(), 34, 61, 278, 296, 2));
@@ -272,11 +386,63 @@ export class AD5XModel {
     b.box(plastic, 31, 64, 238, y, 249, 252);
     b.cylX(gray, 1.6, 28, 67, 242, 298);
     b.box(black, 32, 63, 242, 262, 296.5, 298);
-    b.box(black, 28, 65, back + 1, back + 2.2, 186, 296);
     // the brush: a comb of short stiff teeth
     b.box(black, 65, 84, 228, 240, 286, 293);
     for (let x = 66.5; x < 83; x += 2.6) b.box(black, x, x + 1.4, 228.5, 234, 293, 299.4);
     b.into(this.root);
+  }
+
+  // The rear cover from outside, after a photo of one: X runs right to left
+  private back(b: Batch, y: number): void {
+    const { steel, black, rod, plastic } = this.m;
+    // the cover, the waste outlet cut through it, a sloping chute behind
+    const cover = roundRect(new THREE.Shape(), -35, 270, 30, 377, 3);
+    cover.holes.push(roundRect(new THREE.Path(), 34, 69, 168, 280, 1));
+    b.add(facing(cover, y, 2), steel);
+    b.place(new THREE.BoxGeometry(35, 126, 1.5), black, 51.5, 224, -(y - 20), -0.42);
+    b.box(black, 33, 34, y - 46, y, 168, 280);
+    b.box(black, 69, 70, y - 46, y, 168, 280);
+    b.box(steel, -20, 195, y + 2, y + 3, 335, 347); // the raised rib
+    // the belts' tension screws, two to a slot
+    for (const [x0, x1, h] of [[208, 249, 341], [-20, 21, 321]]) {
+      b.add(facing(roundRect(new THREE.Shape(), x0, x1, h - 6.5, h + 6.5, 6.4), y + 2, 0.6), black);
+      for (const x of [x0 + 12, x1 - 12]) b.place(new THREE.CylinderGeometry(4, 4, 3, 14).rotateX(Math.PI / 2), rod, x, h, -(y + 3.2));
+    }
+    // pressed louvers: five columns, the two under the outlet shorter
+    for (const [k, x0] of [193, 145, 97, 48, 0].entries())
+      for (let n = 0; n < (k < 3 ? 9 : 7); n++) {
+        const g = new THREE.CapsuleGeometry(1.7, 34, 3, 8).rotateZ(Math.PI / 2).scale(1, 1.5, 0.9);
+        b.place(g, steel, x0 + 18.5, 90 + n * 10.4, -(y + 2));
+      }
+    // the speaker's holes
+    for (let ring = 0; ring < 5; ring++) {
+      const n = ring ? ring * 7 : 1;
+      for (let k = 0; k < n; k++) {
+        const a = (k / n) * Math.PI * 2 + ring * 0.2;
+        b.place(new THREE.CylinderGeometry(0.95, 0.95, 0.5, 6).rotateX(Math.PI / 2), black, 219 + Math.cos(a) * ring * 3.9, 58 + Math.sin(a) * ring * 3.9, -(y + 2.1));
+      }
+    }
+    for (const x of [-26, 261]) for (const h of [40, 170, 300]) b.place(new THREE.CylinderGeometry(3, 3, 1.4, 12).rotateX(Math.PI / 2), black, x, h, -(y + 2.4));
+    b.box(mat(0xe8e8e6), 4, 93, y + 2, y + 2.4, 32, 76); // the rating label
+    b.box(black, 8, 40, y + 2.4, y + 2.6, 36, 40);
+    b.box(mat(COLOR.warn), 72, 88, y + 2.4, y + 2.6, 36, 46);
+    for (const h of [54, 59, 64]) b.box(mat(0x9a9a98), 30, 88, y + 2.4, y + 2.6, h, h + 1.2);
+    // in the base: network, a yellow sticker, the switch, the mains inlet
+    const e = F.y1;
+    b.box(black, 64, 166, e, e + 1.4, 6, 28);
+    b.box(rod, 133, 148, e + 1.4, e + 2, 11, 24);
+    b.box(black, 135, 146, e + 2, e + 2.2, 12, 21);
+    b.box(mat(COLOR.warn), 118, 128, e + 1.4, e + 1.7, 7, 27);
+    b.box(plastic, 100, 112, e + 1.4, e + 4, 9, 25);
+    b.box(plastic, 70, 96, e + 1.4, e + 3, 8, 26);
+    // the IFS's cable: from its end over the ring, through a clip, and in a
+    // loop down to its port above the outlet
+    b.box(black, 180, 196, e - 2, e + 9, 380, 402);
+    b.box(plastic, 47, 61, y + 2, y + 9, 309, 324);
+    const path = new THREE.CatmullRomCurve3([[322, IFS.y1, 446], [318, IFS.y1 + 30, 470], [262, IFS.y1 + 88, 484], [203, e + 2, 452], [188, e + 5, 392],
+      [176, e + 12, 300], [140, e + 16, 236], [96, e + 14, 226], [62, e + 12, 268], [54, e + 4, 314]].map((v) => at(v as V)), false, 'centripetal');
+    b.add(new THREE.TubeGeometry(path, 80, 2.6, 8), black);
+    b.place(new THREE.BoxGeometry(12, 11, 10), black, 322, 446, -(IFS.y1 + 4));
   }
 
   private screen(): void {
@@ -287,34 +453,18 @@ export class AD5XModel {
     b.box(black, -49.5, 49.5, -10.2, -9.5, -29.5, 29.5);
     b.box(black, 64, 65.6, -4, 4, 4, 18); // its USB socket
     b.into(g);
-    // the panel: a quiet home screen, temperatures at the right
-    const c = document.createElement('canvas');
-    c.width = 480;
-    c.height = 272;
-    const x = c.getContext('2d')!;
-    x.fillStyle = '#10151c';
-    x.fillRect(0, 0, 480, 272);
-    x.fillStyle = '#1c2530';
-    for (let i = 0; i < 4; i++) x.fillRect(12, 14 + i * 63, 52, 52);
-    x.fillRect(84, 14, 236, 241);
-    x.fillStyle = '#88c0d0';
-    x.font = '600 34px "Noto Sans", sans-serif';
-    x.fillText('Kiln', 168, 146);
-    x.fillStyle = '#d8dee9';
-    x.font = '26px "Noto Sans", sans-serif';
-    x.fillText('nozzle', 340, 70);
-    x.fillText('bed', 340, 170);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    const glassM = new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.55, roughness: 0.2 });
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(93, 52), glassM);
+    const t = screenTexture();
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(93, 56), t
+      ? new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.55, roughness: 0.2 })
+      : house);
     face.position.z = 10.4;
+    this.screenFace = face;
     g.add(face);
-    g.position.set(191, 414, -F.y0 + 20);
+    g.position.set(201, 414, -F.y0 + 20);
     g.rotation.x = -0.35;
     this.root.add(g);
     const arm = new Batch();
-    arm.box(black, 170, 212, F.y0 - 12, F.y0 + 2, 392, 408);
+    arm.box(black, 180, 222, F.y0 - 12, F.y0 + 2, 392, 408);
     arm.into(this.root);
   }
 
@@ -615,6 +765,18 @@ export class AD5XModel {
     s.rotation.y = Math.atan2(by - ay, bx - ax);
   }
 
+  /** Which channels have a spool (an engine that reports no strands: scene.ts setLanes) */
+  setLanes(lanes: { lane: number; loaded: boolean }[]): void {
+    this.lanes ??= [true, true, true, true];
+    for (const l of lanes) if (l.lane >= 1 && l.lane <= 4) this.lanes[l.lane - 1] = l.loaded;
+    this.tipsAt = [];
+  }
+
+  /** The printer's power: the touchscreen dark without it */
+  setPowered(on: boolean): void {
+    if (this.screenFace) this.screenFace.visible = on;
+  }
+
   private hoses(x: number, y: number, f: Filaments | null): void {
     const moved = !(Math.abs(this.hoseAt.x - x) + Math.abs(this.hoseAt.y - y) <= 1);
     if (moved) {
@@ -626,7 +788,7 @@ export class AD5XModel {
         const pts = this.closed
           ? [start, at([IFS.x - 3, oy, IFS.h1 + 18]), at([F.x1 + E.out, WINDOW.y + (i - 1.5) * 15, WINDOW.h + 2 + i]),
             at([x + (F.x1 - x) * 0.45, y + (WINDOW.y - y) * 0.45 + (i - 1.5) * 6, 540 + i * 2])]
-          : [start, at([IFS.x - 4, oy, IFS.h1 + 45]), at([x + (IFS.x - x) * 0.55, y + (oy - y) * 0.55, 572 + i * 3])];
+          : [start, at([IFS.x - 6, oy, IFS.h1 + 60]), at([x + (IFS.x - x) * 0.72, y + (oy - y) * 0.72, 592 + i * 3]), at([x + (IFS.x - x) * 0.34, y + (oy - y) * 0.34, 590 + i * 3])];
         return new THREE.CatmullRomCurve3([...pts, end.clone().add(new THREE.Vector3(0, 46, 0)), end], false, 'centripetal');
       });
       this.curves.forEach((c, i) => this.tubes[i].set(c));
@@ -636,18 +798,29 @@ export class AD5XModel {
       this.clip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), c.getTangentAt(u));
       // the head's cable to its grommet at the back right of the ring
       this.cable.set(new THREE.CatmullRomCurve3([at([x + 22, y + 34, NOZZLE + HEAD_TOP + 8]), at([x + 24, y + 38, NOZZLE + 190]),
-        at([(x + 200) / 2, (y + 285) / 2, 528]), at([182, 278, 470]), at([182, 286, F.top - 4])], false, 'centripetal'));
+        at([(x + 226) / 2, (y + 290) / 2, 532]), at([228, 292, 474]), at([230, 302, F.top - 4])], false, 'centripetal'));
     }
     for (let i = 0; i < 4; i++) {
-      const tip = f ? f.tips[i] : 530; // nothing reports: parked near the 4-to-1
-      if (!moved && (this.tipsAt[i] === tip || (tip !== null && this.tipsAt[i] != null && Math.abs(this.tipsAt[i]! - tip) < 1))) continue;
+      const tip = f ? f.tips[i] : this.lanes && !this.lanes[i] ? null : 530; // nothing reports: parked near the 4-to-1
+      if (!moved && (i in this.tipsAt && this.tipsAt[i] === tip || (tip !== null && this.tipsAt[i] != null && Math.abs(this.tipsAt[i]! - tip) < 1))) continue;
       this.tipsAt[i] = tip;
       const share = tip === null ? 0 : Math.max(0, Math.min(1, tip / ((f?.tubes[i] ?? 600) - 30)));
       this.strands[i].set(this.curves[i], 0, share);
     }
   }
 
-  update(pos: ArrayLike<number>, _dt: number, printer: { profile: PrinterProfile; filaments?: Filaments | null }): void {
+  /** The slots' colors as the printer has them (null: not set, the one before stays) */
+  private paint(colors: (number | null)[]): void {
+    colors.forEach((c, i) => {
+      if (c === null || i > 3 || this.toolColors[i] === c) return;
+      this.toolColors[i] = c;
+      this.strandM[i].color.setHex(c);
+      this.windings[i].color.setHex(c);
+    });
+  }
+
+  update(pos: ArrayLike<number>, _dt: number, printer: { profile: PrinterProfile; filaments?: Filaments | null; spoolColors?: (number | null)[] | null }): void {
+    if (printer.spoolColors) this.paint(printer.spoolColors);
     const x = pos[0], y = pos[1];
     this.head.position.set(x, NOZZLE, -y);
     this.beam.position.z = -y;
@@ -671,7 +844,7 @@ export class AD5XModel {
     const f = printer.filaments ?? null;
     this.hoses(x, y, f);
     this.spools.forEach((s, i) => {
-      s.visible = !f || f.tips[i] !== null;
+      s.visible = f ? f.tips[i] !== null : this.lanes?.[i] ?? true;
       s.rotation.x = ((f?.used[i] ?? 0) / 82) * (HOLDERS[i][0] < CY ? -1 : 1);
     });
   }

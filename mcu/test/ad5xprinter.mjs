@@ -2,7 +2,7 @@
 // The Flashforge AD5X in Node: Klipper's own MCU code for its three boards
 // (src/mcu/wasm/ad5x-*, mcu/build.sh) under Kiln OS's klippy and AD5X
 // config (src/kiln/klippy-ad5x.zip, py/stage_ad5x.sh), in lockstep, with
-// the printer around them (src/emu/ad5xworld.js). As c5printer.mjs; needs
+// the printer around them (src/emu/ad5xklipper.js). As c5printer.mjs; needs
 // --experimental-wasm-jspi.
 //
 // Copyright (C) 2026  Hunter Laux
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { loadPyodide } from 'pyodide';
 import { WasmBoard } from '../../src/emu/wasmboard.js';
 import { setupKlippyHost } from '../../src/emu/klippyhost.js';
-import { AD5XWorld } from '../../src/emu/ad5xworld.js';
+import { AD5XWorld } from '../../src/emu/ad5xklipper.js';
 
 const SIM = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 const W = path.join(SIM, 'src/mcu/wasm');

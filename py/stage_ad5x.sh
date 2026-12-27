@@ -32,7 +32,7 @@ trap 'rm -rf "${T:?}"' EXIT
 mkdir -p "$T/klippy" "$T/home/pyodide"
 (cd "$KLIPPY" && find . -name __pycache__ -prune -o \( -name '*.py' -o -name '*.cfg' \) -print | cpio -pdm --quiet "$T/klippy")
 cp "$SIM/build/klippy-kiln-ad5x/c_helper.so" "$T/klippy/chelper/"
-cp "$HERE/greenlet.py" "$HERE/kiln_lockstep.py" "$T/home/pyodide/"
+cp "$HERE/greenlet.py" "$HERE/kiln_lockstep.py" "$HERE/kiln_shims.py" "$T/home/pyodide/"
 
 S=$T/usr/share/ad5x CFG=$T/home/klipper/printer_data/config
 mkdir -p "$S/config" "$S/plugins" "$T/usr/share/kiln/klipper" "$T/run/ad5x/ifs-mcu" "$T/etc/kiln" \
@@ -50,7 +50,12 @@ cp -r "$KL"/plugins/. "$S/plugins/"
 cp "$KL/plugin-catalog.json" "$KL/catalog-key.json" "$S/"
 python3 "$KILN/buildroot/board/common/kiln_device.py" json "$KILN/buildroot/board/ad5x/device.toml" \
     > "$T/etc/kiln/device.json"
-printf '[Variables]\n' > "$CFG/variables.cfg"
+# the four spools of the 3D view (src/view/ad5x.ts AD5X_SPOOLS), as set on
+# the printer's screen
+cat > "$CFG/variables.cfg" <<'V'
+[Variables]
+ifs_materials = [{'type': 'PLA', 'color': 'E8743B'}, {'type': 'PLA', 'color': '4F86C6'}, {'type': 'PLA', 'color': '63A46C'}, {'type': 'PLA', 'color': 'D9D9D6'}]
+V
 OWNS=0
 for p in ${PLUGINS:-}; do
     name=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['name'])" "$p/plugin.json")

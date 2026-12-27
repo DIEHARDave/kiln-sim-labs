@@ -27,7 +27,7 @@ const E_STEPS_PER_MM = 1 / E_MM_PER_STEP;
 // a line is laid when the filament has advanced and the head moved this far
 const LAY_MIN_E_MM = 0.002, LAY_MIN_XY_MM = 0.25;
 // what the 3D view reads of a deposit: when it ends, where it goes
-type EmuDeposit = { from: Vec3; to: Vec3; spool?: number; move: { printTime: number; endTime: number; positionAt: () => { pos: Vec4 } } };
+type EmuDeposit = { from: Vec3; to: Vec3; tool?: number; move: { printTime: number; endTime: number; positionAt: () => { pos: Vec4 } } };
 
 /**
  * The status with `extruder` as the tool on the carriage's (the toolhead's
@@ -61,6 +61,8 @@ export class EmulatedPrinter {
   activeTool = -1;
   bed = { temperature: 0, target: 0 };
   extruder = { temperature: 0, target: 0 };
+  /** each slot's filament color, null: not set */
+  spoolColors: (number | null)[] | null = null;
   /** the filament's way (the AD5X), null: no such thing */
   filaments: Filaments | null = null;
   // motor angles (rad), as the emulated motors report them
@@ -126,7 +128,7 @@ export class EmulatedPrinter {
 
   /**
    * The head's path from the world: its corners, [t s, x, y, z, filament
-   * mm, spool] (world.js, ad5xworld.js takePath). Lines are laid along it, the filament as the
+   * mm, spool] (world.js, ad5xklipper.js takePath). Lines are laid along it, the filament as the
    * world counted it at each corner
    */
   ingestPath(points: number[][]): void {
@@ -157,7 +159,7 @@ export class EmulatedPrinter {
       this.deposits.push({
         from: [this.layFrom[0], this.layFrom[1], this.layFrom[2]],
         to: [to[0], to[1], to[2]],
-        spool,
+        tool: spool,
         move: { printTime: t, endTime: t, positionAt: () => ({ pos: to }) },
       });
     }
@@ -178,6 +180,12 @@ export class EmulatedPrinter {
     if (st.extruder) this.extruder.temperature = temp(st.extruder);
     const fan = st.fan ?? st['fan_generic fanM106']; // the AD5X's part fan
     if (fan) this.fanSpeed = Number(fan.speed ?? 0);
+    // the slots' colors as set on the printer (Kiln's printer.ifs_materials)
+    const slots = Object.values((st.ifs_materials as { slots?: Record<string, { color?: string }> } | undefined)?.slots ?? {});
+    if (slots.length) this.spoolColors = slots.map((s) => {
+      const c = parseInt(String(s.color ?? '').replace(/^#/, ''), 16);
+      return Number.isFinite(c) ? c : null;
+    });
     const led = st['led chamber_led'] as { color_data?: number[][] } | undefined;
     const c = led?.color_data?.[0];
     if (c) this.chamberLight = Math.max(0, Math.min(1, Number(c[3] ?? 0)));

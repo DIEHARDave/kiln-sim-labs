@@ -37,6 +37,13 @@ export interface PrinterProfile {
   // Open-loop speed cap of Kiln's motor control (docs/creator5/klipper.md); 0 = none
   speedCap: number;
   screen: { w: number; h: number };
+  // the bed's middle, when it isn't halfway to the axes' maximums
+  bedCenter?: [number, number];
+  // its HelixScreens on the server (server/docker-compose.yml), when not the
+  // ones for its panel size: /helixscreen/<version>/<helixPanel>/. They are
+  // set to this printer: HelixScreen keeps the printer it was set to, and
+  // the panel-size ones are another printer's
+  helixPanel?: string;
 }
 
 export interface DeltaGeometry {
@@ -53,6 +60,14 @@ export interface EmulatedBoard {
   machine: string;
   image: string;
   config: string;
+  // Kiln OS's own config for this printer (?config=kiln, when py/stage.sh
+  // staged it: py/kiln_flsun_config.py); the same as config: the only one
+  kilnConfig?: string;
+  // klippy's host name: the stock one, which HelixScreen knows the printer by
+  hostname?: string;
+  // the printer's other MCUs (the AD5X's toolhead board), each on its own
+  // emulated board, klippy's serial for it at path
+  boards?: { machine: string; image: string; path: string }[];
 }
 
 const nozzle = (maxTemp: number, pid: HeaterModel['pid']): HeaterModel => ({
@@ -106,6 +121,14 @@ export const PROFILES: PrinterProfile[] = [
     id: 'ad5x',
     name: 'Flashforge AD5X',
     kinematics: 'corexy',
+    // emulated: Kiln OS's own firmware on both boards (kiln-ad5x-mainboard,
+    // kiln-ad5x-eboard) under its own config (py/kiln_ad5x_config.py); no
+    // bare-hardware config. Kiln OS's host name for it
+    board: {
+      machine: 'kiln-ad5x-mainboard', image: '/fw/ad5x-mainboard.bin',
+      config: '/config/ad5x-kiln.cfg', kilnConfig: '/config/ad5x-kiln.cfg', hostname: 'ad5x',
+      boards: [{ machine: 'kiln-ad5x-eboard', image: '/fw/ad5x-eboard.bin', path: '/dev/kiln-ad5x-eboard' }],
+    },
     min: [-20, -20, -10],
     max: [225, 232, 220],
     // klipper/ad5x/ad5x.cfg
@@ -132,6 +155,10 @@ export const PROFILES: PrinterProfile[] = [
     microsteps: 16,
     speedCap: 0,
     screen: { w: 800, h: 480 },
+    // the 800x480 ones are the Creator 5's
+    helixPanel: 'ad5x',
+    // the bed is 220 square from 0 (the axes reach past it: the cutter, the purge box)
+    bedCenter: [110, 110],
   },
 ];
 
@@ -149,7 +176,7 @@ export const FLSUN_T1: PrinterProfile = {
     endstopZ: 332,
     printRadius: 133,
   },
-  board: { machine: 'kiln-flsun-t1', image: '/fw/t1-flash.bin', config: '/config/t1-stage-b.cfg' },
+  board: { machine: 'kiln-flsun-t1', image: '/fw/t1-flash.bin', config: '/config/t1-stage-b.cfg', kilnConfig: '/config/t1-kiln.cfg', hostname: 'FLSunT1Pro' },
   min: [-133, -133, -5],
   max: [133, 133, 332],
   limits: {
@@ -175,7 +202,7 @@ export const FLSUN_T1: PrinterProfile = {
   fullSteps: 200,
   microsteps: 32,
   speedCap: 0,
-  screen: { w: 800, h: 480 },
+  screen: { w: 480, h: 272 }, // the T1's 4.3" panel
 };
 
 // The FLSun V400 (emulated only): FLSun's stock printer.cfg "Vol:1.4"
@@ -191,7 +218,7 @@ export const FLSUN_V400: PrinterProfile = {
     endstopZ: 417,
     printRadius: 152,
   },
-  board: { machine: 'kiln-flsun-v400', image: '/fw/t1-flash.bin', config: '/config/v400-stage-b.cfg' },
+  board: { machine: 'kiln-flsun-v400', image: '/fw/t1-flash.bin', config: '/config/v400-stage-b.cfg', kilnConfig: '/config/v400-kiln.cfg', hostname: 'flsun-v400' },
   min: [-152, -152, -5],
   max: [152, 152, 417],
   limits: {
@@ -221,3 +248,12 @@ export const FLSUN_V400: PrinterProfile = {
 
 // The emulated deltas, by ?printer=
 export const FLSUN_DELTAS = [FLSUN_T1, FLSUN_V400];
+// the printers the emulated page boots on boards of their own (profile.board)
+export const BOARD_PROFILES: PrinterProfile[] = [...FLSUN_DELTAS, PROFILES.find((p) => p.id === 'ad5x')!];
+
+/** Where a sample print goes: the bed's middle (a delta's is X0 Y0) */
+export function bedCenter(p: PrinterProfile): [number, number] {
+  if (p.bedCenter) return p.bedCenter;
+  if (p.kinematics === 'delta') return [0, 0];
+  return [(Math.max(0, p.min[0]) + p.max[0]) / 2, (Math.max(0, p.min[1]) + p.max[1]) / 2];
+}
