@@ -13,6 +13,8 @@ import { addAd5x } from './ad5xworld.js';
 import type { addAd5xIfs } from './ad5xifs.js';
 import { readDisk, writeDisk, ADXL_DIRS, ADXL_KEEP, type DiskFiles } from './disk';
 import { addPn532 } from './pn532.js';
+import { U1World, U1_HEAD_PATHS } from './u1world.js';
+import type { U1Tag } from '../peripherals';
 import { addVds } from './vds.js';
 import { WasmBoard } from './wasmboard.js';
 import { AdxlFeed, ADXL_PATH, chipOn } from './adxlfeed';
@@ -33,10 +35,13 @@ export type Peripherals = { cfg: string; reader?: { path: string; plugged: boole
   // the V400's accelerometer board (an ADXL345 on USB) on the delta's effector: the emulated one
   // (start's usbBoard), or without it Klipper's code in WebAssembly (mcu/build.sh adxl); the
   // printer's files about it (its firmware's backup) from before
-  adxl?: { delta: DeltaGeometry; files?: DiskFiles } };
+  adxl?: { delta: DeltaGeometry; files?: DiskFiles };
+  // the U1: its top cover, its build plate, its lanes ('out', 'in', 'loaded') and the tag on each
+  // spool (u1world.js, py/u1/host/spidev.py)
+  u1?: { hat: boolean; plate: boolean; lanes: string[]; tags: (U1Tag | null)[] } };
 
 export type ToWorker =
-  | { kind: 'start'; usbBoard?: { memory: WebAssembly.Memory; base: number; path: string; plugged: boolean }; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; speed: number; origin: string; bridge?: boolean; hostname?: string; printerName?: string; disk?: DiskFiles; packages?: string[]; peripherals?: Peripherals }
+  | { kind: 'start'; usbBoard?: { memory: WebAssembly.Memory; base: number; path: string; plugged: boolean }; boards: { memory: WebAssembly.Memory; base: number; path: string }[]; config: string; speed: number; origin: string; bundle?: string; bridge?: boolean; hostname?: string; printerName?: string; disk?: DiskFiles; packages?: string[]; peripherals?: Peripherals }
   | { kind: 'gcode'; line: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'speed'; speed: number }
@@ -63,6 +68,12 @@ export type ToWorker =
   | { kind: 'ifs-power'; on: boolean }
   | { kind: 'ifs-fault'; fault: string }
   | { kind: 'ifs-spool'; lane: number; on: boolean }
+  // the U1's top cover and build plate, on or off; a lane's spool put in ('in', 'loaded'), taken
+  // out ('out') or run out ('end'); the tag on a lane's spool
+  | { kind: 'u1-hat'; on: boolean }
+  | { kind: 'u1-plate'; on: boolean }
+  | { kind: 'u1-lane'; lane: number; state: string }
+  | { kind: 'u1-tag'; lane: number; tag: U1Tag | null }
   // a request to the printer's root agent (a file in its folder)
   | { kind: 'agent-request'; name: string };
 
@@ -72,7 +83,7 @@ export type FromWorker =
   | { kind: 'response'; text: string }
   | { kind: 'status'; status: Record<string, Record<string, unknown>> }
   | { kind: 'exit'; result: string }
-  | { kind: 'world'; events: number[][]; tool: number; log: string[] }
+  | { kind: 'world'; events: number[][]; tool: number; log: string[]; fans?: number[]; lanes?: boolean[] }
   | { kind: 'disk'; files: DiskFiles }
   // klippy's load: its work here and as charged to the host (-1: none), per printer second
   | { kind: 'load'; here: number; host: number }
@@ -110,6 +121,28 @@ let reader: ReturnType<typeof addPn532> | null = null; // the card reader (Perip
 let readerLater: { plugged?: boolean; tag?: TagImage | null; grams?: number } = {}; // ... before it is there
 let vds: ReturnType<typeof addVds> | null = null; // the Flashforge VDS dryer (Peripherals)
 let ifs: ReturnType<typeof addAd5xIfs> | null = null; // the AD5X's IFS (Peripherals)
+let u1World: U1World | null = null; // the Snapmaker U1's world
+let hatLater: boolean | null = null; // its top cover, set before the world is up
+let plateLater: boolean | null = null; // its build plate, likewise
+const u1LanesLater: (string | null)[] = [null, null, null, null]; // its lanes, likewise
+// The tags on the U1's spools, one per lane = RFID channel = extruder: what
+// the reader chips' model (py/u1/host/spidev.py) finds in a coil's field. A
+// tag laid again gets a new id: the chip model takes it for a new card
+const u1Tags: (U1Tag | null)[] = [null, null, null, null];
+let u1TagSeq = 0;
+function setU1Tag(lane: number, tag: U1Tag | null): void {
+  u1Tags[lane] = tag ? { ...tag, id: `${tag.id}#${++u1TagSeq}`, memory: Uint8Array.from(tag.memory) } : null;
+}
+// lava_io (py/u1/pyodide/kiln_bundle.py: klippy's os.system("lava_io set ...")): the U1's supplies
+(globalThis as unknown as { kilnU1LavaIo: unknown }).kilnU1LavaIo = (name: string, value: string) =>
+  u1World?.lavaIo(String(name), String(value));
+(globalThis as unknown as { kilnU1Rfid: unknown }).kilnU1Rfid = {
+  tag: (ch: number) => u1Tags[ch] ?? undefined, // undefined: None in Python
+  write: (ch: number, block: number, bytes: ArrayLike<number>) => {
+    const t = u1Tags[ch];
+    if (t) t.memory.set(Array.from(bytes), (t.kind === 'm1' ? 16 : 4) * block);
+  },
+};
 let cameraOn: boolean | null = null; // a USB camera (null: not a Peripherals printer)
 let accelOn = false; // an accelerometer Klipper can use
 // Kiln's runtime features, as its probe-features writes them at start and
@@ -152,6 +185,7 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
     boards.push({ board: chip as unknown as KilnBoard, path: ADXL_PATH });
     accelOn = true;
   }
+  (m.peripherals?.u1?.tags ?? []).forEach((t, i) => { if (!u1Tags[i]) setU1Tag(i, t); });
   post({ kind: 'stage', text: 'Loading Python and klippy…' });
   const pyodideUrl = new URL('/pyodide/', m.origin).href;
   const { loadPyodide } = await import(/* @vite-ignore */ pyodideUrl + 'pyodide.mjs');
@@ -160,7 +194,7 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   await py.loadPackage(['cffi', 'jinja2', ...(m.packages ?? [])]);
   pyFS = py.FS;
   py.FS.mkdirTree('/gcodes');
-  py.unpackArchive(await (await fetch(new URL('/klippy/klippy.zip', m.origin))).arrayBuffer(), 'zip', { extractDir: '/' });
+  py.unpackArchive(await (await fetch(new URL(`/klippy/${m.bundle ?? 'klippy.zip'}`, m.origin))).arrayBuffer(), 'zip', { extractDir: '/' });
   // back on after a power cut: the disk as the plug left it
   if (m.disk) writeDisk(py.FS, m.disk);
   if (m.peripherals?.adxl?.files) writeDisk(py.FS, m.peripherals.adxl.files);
@@ -219,6 +253,21 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   const ad5x = ad5xAll?.world;
   const unit = ifs = ad5xAll?.ifs ?? null;
   if (unit) setInterval(() => post({ kind: 'ifs', lanes: unit.lanes(), head: unit.head }), 500);
+  // the Snapmaker U1: its docks, coils and feeders between the boards (u1world.js)
+  const u1Heads = U1_HEAD_PATHS.map((p) => boards.find((x) => x.path === p)?.board);
+  const u1 = u1Heads.every(Boolean) ? new U1World({ main: b, heads: u1Heads as KilnBoard[] }) : undefined;
+  if (u1) {
+    u1World = u1;
+    u1.setHat(hatLater ?? !!m.peripherals?.u1?.hat);
+    u1.setPlate(plateLater ?? m.peripherals?.u1?.plate !== false);
+    // the spools as the Peripherals card left them: in the lanes from power on
+    for (let i = 0; i < 4; i++) {
+      const st = u1LanesLater[i] ?? m.peripherals?.u1?.lanes[i] ?? 'loaded';
+      if (st !== 'loaded') u1.setLane(i, st); // the board's lanes start loaded (kiln_u1.c)
+    }
+    setInterval(() => post({ kind: 'world', events: [], tool: u1.heldTool(), log: u1.log.splice(0), fans: u1.fans.slice(),
+                             lanes: u1.lanes.slice() }), 100);
+  }
   if (world) {
     setInterval(() => post({ kind: 'world', events: world.takeEboardEvents(), tool: world.heldTool(),
                              log: world.log.splice(0) }), 50);
@@ -232,7 +281,7 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   host = await setupKlippyHost({
     py, boards, files: {}, pace,
     // the accelerometer feels the effector's moves
-    world: adxlChip ? new AdxlFeed(b, adxlChip, m.peripherals!.adxl!.delta) : world ?? ad5x,
+    world: adxlChip ? new AdxlFeed(b, adxlChip, m.peripherals!.adxl!.delta) : world ?? ad5x ?? u1,
     ...(bridge ? { onApi: bridge.send, onKlippyStart: bridge.reset, fetchGcode } : {}),
     onResponse: (text: string) => post({ kind: 'response', text }),
     onStatus: (status: Record<string, Record<string, unknown>>) => post({ kind: 'status', status }),
@@ -384,6 +433,17 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     ifs?.setFault(m.fault);
   } else if (m.kind === 'ifs-spool') {
     ifs?.setSpool(m.lane, m.on);
+  } else if (m.kind === 'u1-lane') {
+    if (u1World) u1World.setLane(m.lane, m.state);
+    else u1LanesLater[m.lane] = m.state;
+  } else if (m.kind === 'u1-tag') {
+    setU1Tag(m.lane, m.tag);
+  } else if (m.kind === 'u1-hat') {
+    hatLater = m.on;
+    u1World?.setHat(m.on);
+  } else if (m.kind === 'u1-plate') {
+    plateLater = m.on;
+    u1World?.setPlate(m.on);
   } else if (m.kind === 'agent-request') {
     if (pyFS) {
       pyFS.mkdirTree('/data/ad5x/kiln-update');

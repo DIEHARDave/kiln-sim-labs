@@ -82,7 +82,7 @@ never.
   (it carries on across the reloads). `?test=print` or
   `?test=power-resume` starts one.
   The **Peripherals** card plugs hardware into the printer's host (the
-  emulated deltas and AD5X, and the emulated Creator 5 on Kiln OS's
+  emulated deltas, AD5X and U1, and the emulated Creator 5 on Kiln OS's
   config):
   - a card reader (`src/emu/pn532.js`): a PN532 on a USB-serial adapter
     (`/dev/ttyUSB0`), or a LaneTag Bridge, a PN532 and an HX711 scale on
@@ -98,6 +98,10 @@ never.
   - the AD5X's IFS (`src/emu/ad5xifs.js`): its cable, its power, its four
     spools (in, or run out) and its faults;
   - the deltas' level switch, plugged in or not (Kiln OS's config);
+  - the Snapmaker U1's own, the only rows on its card: four lanes with a
+    spool each (loaded to the head, at the feeder's port, or none; **Run
+    out** ends it mid-print) and the RFID tag on it, the build plate (off
+    for the XYZ offset calibration) and the top cover with its two fans;
   - the V400's accelerometer (`src/emu/adxlfeed.ts`), an ADXL345 on a USB
     board of its own: Klipper's code for that board in WebAssembly with a
     model of the chip (`mcu/build.sh adxl`, `mcu/board/sim_adxl345.c`),
@@ -511,6 +515,38 @@ follows that printer's Moonraker. It needs a backup of an M1D: none of
 Sovol's files are here. `server/native/README.md` has the setup and what is
 modeled.
 
+### The Snapmaker U1
+
+The U1 (`?engine=emulated&printer=u1`) runs in the tab: its main board
+(AT32F403A) and its four toolhead boards (AT32F415, on USB), five QEMU
+machines in `qemu/hw/arm/kiln_u1.c`, with Snapmaker's own klippy in Pyodide
+in lockstep. All of it is built from the Klipper source Snapmaker publishes:
+
+    git clone https://github.com/Snapmaker/u1-klipper.git
+    git -C u1-klipper checkout 7ac453b5      # release 2.1.0
+    py/stage.sh && py/u1/stage_u1.sh u1-klipper
+
+`py/u1/stage_u1.sh` builds both firmware images with Snapmaker's configs
+(`public/fw/u1-main.bin`, `u1-head.bin`) and packs its klippy and its
+`lava/printer.cfg` as `public/klippy/u1.zip`. The QEMU build has to be one
+with `kiln_u1.c` in it (`qemu/setup.sh`, `qemu/wasm/build.sh`).
+
+Modeled between the boards (`src/emu/u1world.js`): the four docks and the
+hall sensors that tell a parked head from a held one, each head's
+inductance coil over the bed (homing Z, the mesh, the XYZ offset
+calibration's hole), the feeders with their switches, the heaters, the top
+cover's fans, and the supplies klippy switches at start (`lava_io`). The
+host's RFID readers, two FM175xx on SPI, are `py/u1/host/spidev.py`.
+Snapmaker's reader takes only MIFARE Classic tags with its signature, so
+the tags the page can make read as no spool, as on the printer; a dump of
+a real one can be loaded from a file.
+
+Not here: Snapmaker's touchscreen and the other programs on its host, its
+cameras (and the detection that runs on them), and its cloud (paho-mqtt has
+no broker). The plate's thickness and the calibration hole's size are
+guesses. The simulated engine (`?engine=sim&printer=u1`) has the same model
+and its tool changes without any firmware.
+
 ### Firmware images
 
 The images the boards boot aren't in this repository; `public/fw/` is
@@ -518,7 +554,8 @@ git-ignored. The Creator 5's come from a Kiln OS checkout's build
 (`firmware/builds/creator5/<version>/`); `py/stage.sh` puts them there
 (`KILN_FW=<that folder>`). The FLSun T1 and V400 share one,
 `public/fw/t1-flash.bin`: Klipper built for their mainboard and made into a
-flash image with `qemu/flsun_t1_image.sh` (above). A board whose image is
+flash image with `qemu/flsun_t1_image.sh` (above). The U1's two are built by
+`py/u1/stage_u1.sh` (above). A board whose image is
 missing says which file the page looked for.
 
 ### In the browser

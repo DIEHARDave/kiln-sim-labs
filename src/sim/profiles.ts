@@ -7,6 +7,7 @@
 
 import type { HeaterModel } from './heater';
 import type { Limits } from './planner';
+import { U1_HEAD_PATHS } from '../emu/u1world.js';
 
 export interface PrinterProfile {
   id: string;
@@ -42,11 +43,15 @@ export interface PrinterProfile {
   // its HelixScreens on the server (server/docker-compose.yml), when not the
   // ones for its panel size: /helixscreen/<version>/<helixPanel>/. They are
   // set to this printer: HelixScreen keeps the printer it was set to, and
-  // the panel-size ones are another printer's
-  helixPanel?: string;
+  // the panel-size ones are another printer's. null: none runs for it
+  helixPanel?: string | null;
   // Its maker's own screen program on the server, shown on the Screen card:
   // its name, where the page gets it, and what the card says of it
   ownScreen?: { name: string; src: string; note: string };
+  // A tool changer the simulation runs (T0-Tn): where each tool parks
+  // (Klipper's xy_park_position), how far in front of its dock the head
+  // lines up, and the speed it goes there at (mm/s)
+  toolChanger?: { docks: [number, number][]; approach: number; speed: number };
 }
 
 export interface DeltaGeometry {
@@ -70,7 +75,13 @@ export interface EmulatedBoard {
   hostname?: string;
   // the printer's other MCUs (the AD5X's toolhead board), each on its own
   // emulated board, klippy's serial for it at path
-  boards?: { machine: string; image: string; path: string }[];
+  // (name: which of several alike boards, QEMU's -name)
+  boards?: { machine: string; image: string; path: string; name?: string }[];
+  // klippy's tree for this printer, a zip in public/klippy/ (default
+  // klippy.zip, Kiln's): the U1's is Snapmaker's (py/u1/stage_u1.sh)
+  bundle?: string;
+  // Pyodide packages its klippy imports beyond cffi and jinja2
+  packages?: string[];
   // the boards and klippy run only on the server (the M1D:
   // server/native/m1drun.sh), the page a client: where the page's server has
   // their controls and their Moonraker
@@ -166,6 +177,58 @@ export const PROFILES: PrinterProfile[] = [
     helixPanel: 'ad5x',
     // the bed is 220 square from 0 (the axes reach past it: the cutter, the purge box)
     bedCenter: [110, 110],
+  },
+  {
+    // Snapmaker U1: Snapmaker's lava/printer.cfg (u1-klipper 2.1.0)
+    id: 'u1',
+    // emulated (?engine=emulated&printer=u1): the main board and the four
+    // toolhead boards (qemu/hw/arm/kiln_u1.c) under Snapmaker's own klippy
+    // (py/u1/stage_u1.sh)
+    board: {
+      machine: 'kiln-u1-main', image: '/fw/u1-main.bin', config: '/config/u1/printer.cfg', hostname: 'lava',
+      bundle: 'u1.zip', packages: ['numpy', 'cryptography'],
+      // the toolheads over USB (Snapmaker's own build), at their by-path names
+      boards: U1_HEAD_PATHS.map((path, i) => ({ machine: 'kiln-u1-head', image: '/fw/u1-head.bin', path, name: `e${i}` })),
+    },
+    name: 'Snapmaker U1',
+    kinematics: 'corexy',
+    min: [0, 0, -6],
+    max: [271, 335, 275],
+    limits: {
+      maxVelocity: 500,
+      maxAccel: 20000,
+      squareCornerVelocity: 8,
+      maxZVelocity: 20,
+      maxZAccel: 500,
+    },
+    homingSpeed: [80, 80, 20],
+    // X and Y home sensorless at 0; Z homes with the bed down at its max
+    endstop: [0, 0, 275],
+    // its four heads park at the back (xy_park_position), the head lines
+    // up 40 mm in front of the dock first
+    toolChanger: {
+      docks: [[35, 332.2], [102.7, 332.2], [170.2, 332.2], [237.7, 332.2]],
+      approach: 40,
+      speed: 300,
+    },
+    extruder: nozzle(300, { kp: 22.2, ki: 1.08, kd: 114 }),
+    bed: {
+      name: 'heater_bed',
+      ambient: 25,
+      heatRate: 1.1,
+      lossRate: 0.006,
+      maxTemp: 110,
+      pid: { kp: 54.03, ki: 0.73, kd: 1000 },
+    },
+    rotationDistance: { ab: 40, z: 8 },
+    fullSteps: 200,
+    microsteps: 16,
+    speedCap: 0,
+    screen: { w: 480, h: 320 },
+    // no HelixScreen on the server for it
+    helixPanel: null,
+    // the build plate: 270 x 270 from 0 (Y goes on to the docks)
+    bedCenter: [135, 135],
   },
 ];
 
@@ -298,7 +361,8 @@ export const SOVOL_M1D: PrinterProfile = {
 // The emulated deltas, by ?printer=
 export const FLSUN_DELTAS = [FLSUN_T1, FLSUN_V400];
 // the printers the emulated page boots on boards of their own (profile.board)
-export const BOARD_PROFILES: PrinterProfile[] = [...FLSUN_DELTAS, PROFILES.find((p) => p.id === 'ad5x')!, SOVOL_M1D];
+export const BOARD_PROFILES: PrinterProfile[] = [...FLSUN_DELTAS, PROFILES.find((p) => p.id === 'ad5x')!,
+  PROFILES.find((p) => p.id === 'u1')!, SOVOL_M1D];
 
 /** Where a sample print goes: the bed's middle (a delta's is X0 Y0) */
 export function bedCenter(p: PrinterProfile): [number, number] {

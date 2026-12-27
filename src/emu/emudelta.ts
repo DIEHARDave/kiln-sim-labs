@@ -64,6 +64,23 @@ export class EmulatedDelta {
       const p = effector(this.profile.delta!, this.carriages);
       if (p) this.pos = [p[0], p[1], p[2], 0];
     }
+    this.moved();
+  }
+
+  /** The Snapmaker U1: the main board publishes the head's x, y and the
+   * bed's z (mm), each toolhead board its filament (mm); their events are
+   * the world's (u1world.js), so not read here */
+  pollPositions(board: DeltaBoard, heads: DeltaBoard[]): void {
+    this.time = Math.max(this.time, board.parkTime() / 1e9);
+    const [x, y, z] = board.motorAngles(3);
+    if (!x && !y && !z) return; // not published yet
+    this.filament = heads.reduce((sum, h) => sum + h.motorAngles(1)[0], 0);
+    this.pos = [x, y, z, 0];
+    this.moved();
+  }
+
+  // the deposits and the velocity, from the head's new position
+  private moved(): void {
     this.lay();
     const dt = this.time - this.prev.t;
     if (dt >= 0.02) {
@@ -91,6 +108,7 @@ export class EmulatedDelta {
       this.deposits.push({
         from: [this.layFrom[0], this.layFrom[1], this.layFrom[2]],
         to: [to[0], to[1], to[2]],
+        ...(this.activeTool >= 0 ? { tool: this.activeTool } : {}),
         move: { printTime: t, endTime: t, positionAt: () => ({ pos: to }) },
       });
     }

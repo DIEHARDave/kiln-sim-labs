@@ -8,6 +8,8 @@
 // (its Z probe) plugged in or not: unplugged, Kiln OS's config turns
 // probing off as on a printer without one (_KILN_PROBE enabled: False).
 // The V400's accelerometer (src/emu/adxlfeed.ts): an ADXL345 on a USB board.
+// The Snapmaker U1's own: its four spools and their RFID tags, its build
+// plate, its top cover (src/emu/u1world.js, qemu/hw/arm/kiln_u1.c).
 //
 // Hardware only: the Klipper add-ons that use it are not part of the
 // simulator; they go on top (py/stage.sh: KILN_SIM_ADDONS).
@@ -39,7 +41,14 @@ export interface PeripheralState {
   ifsPowered: boolean;      // ... on
   ifsSpools: number;        // ... a spool on channel n+1: bit n
   ifsFault: string;         // ... what is wrong with it (src/emu/ad5xifs.js IFS_FAULTS, '' nothing)
+  hat: boolean;             // the U1's top cover on (U1_PRINTERS)
+  plate: boolean;           // ... its build plate on the bed (off for its XYZ offset calibration)
+  u1Lanes: string[];        // ... its lanes (T0-T3): 'loaded' (to the head), 'in' (at the port), 'out'
+  u1Tags: (string | null)[]; // ... the tag on each lane's spool: U1_TAGS' id, 'dump' (u1Dumps), null none
+  u1Dumps: (string | null)[]; // ... a tag dump file per lane (base64: 1024 bytes MIFARE Classic 1K, 540 NTAG215)
 }
+/** A tag on a U1 spool, as the reader chips' model takes it (py/u1/host/spidev.py) */
+export interface U1Tag { id: string; kind: 'm1' | 'ntag'; uid: number[]; memory: Uint8Array }
 export interface TagImage { uid: number[]; memory: Uint8Array }
 
 export const READER_PATH = '/dev/ttyUSB0';
@@ -86,6 +95,8 @@ export const PROBE_PRINTERS = ['flsunt1', 'flsunv400'];
 // at start, offers its own firmware and flashes it, as on the printer. Else it
 // is Klipper's code in WebAssembly (mcu/build.sh adxl), set up below
 export const ADXL_PRINTERS = ['flsunv400'];
+// the Snapmaker U1, whose card has only its own hardware
+const U1_PRINTERS = ['u1'];
 // printers with an IFS on a port of their own (py/kiln_ad5x_config.py)
 const IFS_PRINTERS = ['ad5x'];
 const IFS_PATH = '/dev/ad5x-ifs';
@@ -105,6 +116,54 @@ export const TAGS: { id: string; label: string; spool?: Record<string, string | 
   { id: 'blank', label: 'Blank NTAG215' },
 ];
 
+// The U1's spools. Its reader takes MIFARE Classic 1K tags that carry
+// Snapmaker's signature, so none made here passes: only a dump of a real one
+export const U1_TAGS: { id: string; label: string }[] = [
+  ...TAGS.filter((t) => t.spool).map((t) => ({ id: t.id, label: `${t.label.split(' (')[0]} (OpenSpool NTAG215)` })),
+  { id: 'm1-other', label: 'MIFARE Classic, not Snapmaker\'s (factory keys)' },
+  { id: 'dump', label: 'Tag dump file (.bin)' },
+];
+const U1_COLORS = [0x1d1e21, 0xf4c21b, 0xf1efe8, 0xe0262a]; // the model's spools (src/view/u1.ts)
+const U1_DEFAULT_TAGS = ['petg-black', null, null, 'pla-red'];
+const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+/** The tag on a U1 lane's spool, null none (or no spool) */
+export function u1TagImage(s: PeripheralState, lane: number): U1Tag | null {
+  const id = s.u1Tags[lane];
+  if (!id || s.u1Lanes[lane] === 'out') return null;
+  if (id === 'dump') {
+    const b = s.u1Dumps[lane];
+    if (!b) return null;
+    const m = fromB64(b);
+    return m.length === 1024 ? { id: `dump-${lane}`, kind: 'm1', uid: Array.from(m.slice(0, 4)), memory: m }
+      : { id: `dump-${lane}`, kind: 'ntag', uid: [...m.slice(0, 3), ...m.slice(4, 8)], memory: m };
+  }
+  if (id === 'm1-other') {
+    // a MIFARE Classic 1K as it comes: block 0 the UID, its BCC, SAK 08, ATQA 0400;
+    // every trailer the factory's (keys FF..FF, access FF0780)
+    const uid = uidFor(`${id}-${lane}`).slice(1, 5);
+    const m = new Uint8Array(1024);
+    m.set([...uid, uid[0] ^ uid[1] ^ uid[2] ^ uid[3], 0x08, 0x04, 0x00], 0);
+    for (let sec = 0; sec < 16; sec++) m.set([...Array(6).fill(0xff), 0xff, 0x07, 0x80, 0x69, ...Array(6).fill(0xff)], sec * 64 + 48);
+    return { id: `${id}-${lane}`, kind: 'm1', uid, memory: m };
+  }
+  const t = tagImage(id);
+  return t ? { id, kind: 'ntag', uid: t.uid, memory: t.memory } : null;
+}
+/** What the worker needs for the U1 (undefined: not this printer): at power on */
+export function u1Setup(s: PeripheralState, printer: string) {
+  return U1_PRINTERS.includes(printer)
+    ? { hat: s.hat, plate: s.plate, lanes: s.u1Lanes.slice(), tags: [0, 1, 2, 3].map((i) => u1TagImage(s, i)) } : undefined;
+}
+/** The model's spools: a lane's spool in its tag's color (the model's own without one), null none */
+export function u1SpoolColors(s: PeripheralState): (number | null)[] {
+  return [0, 1, 2, 3].map((i) => {
+    if (s.u1Lanes[i] === 'out') return null;
+    const hex = TAGS.find((t) => t.id === s.u1Tags[i])?.spool?.color_hex;
+    return typeof hex === 'string' ? parseInt(hex, 16) : U1_COLORS[i];
+  });
+}
+
 const key = (printer: string) => `kiln-sim.peripherals.${printer}`;
 
 export function loadPeripherals(printer: string): PeripheralState {
@@ -112,15 +171,22 @@ export function loadPeripherals(printer: string): PeripheralState {
   try {
     s = JSON.parse(stored(key(printer)) ?? '{}') ?? {};
   } catch { /* nothing saved, or not ours: the defaults */ }
-  const faults = Array.isArray(s.vdsFaults) ? s.vdsFaults : [];
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const text = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+  const faults = list(s.vdsFaults), lanes = list(s.u1Lanes), dumps = list(s.u1Dumps);
   return {
     reader: !!s.reader, bridge: !!s.bridge, weight: Math.max(0, Number(s.weight) || 0), plugged: s.plugged !== false,
     tag: typeof s.tag === 'string' ? s.tag : null, written: writtenTags(s.written), camera: !!s.camera, probe: s.probe !== false,
     adxl: !!s.adxl, adxlPlugged: s.adxlPlugged !== false, vds: !!s.vds, vdsPlugged: s.vdsPlugged !== false, vdsRoom: Number(s.vdsRoom) || 45, vdsFast: !!s.vdsFast,
-    vdsFaults: [0, 1].map((i) => (typeof faults[i] === 'string' ? faults[i] : '')),
+    vdsFaults: [0, 1].map((i) => text(faults[i]) ?? ''),
     ifsPlugged: s.ifsPlugged !== false, ifsPowered: s.ifsPowered !== false,
     ifsSpools: typeof s.ifsSpools === 'number' ? s.ifsSpools & 15 : 0b0111, // new: channels 1 to 3
     ifsFault: typeof s.ifsFault === 'string' ? s.ifsFault : '',
+    hat: !!s.hat, plate: s.plate !== false,
+    u1Lanes: [0, 1, 2, 3].map((i) => (['loaded', 'in', 'out'].includes(lanes[i] as string) ? lanes[i] as string : 'loaded')),
+    u1Tags: [0, 1, 2, 3].map((i) => (Array.isArray(s.u1Tags)
+      ? U1_TAGS.find((t) => t.id === (s.u1Tags as unknown[])[i])?.id ?? null : U1_DEFAULT_TAGS[i])),
+    u1Dumps: [0, 1, 2, 3].map((i) => text(dumps[i])),
   };
 }
 const TAG_BYTES = ntag215(uidFor(''), []).length;
@@ -219,6 +285,11 @@ export interface PeripheralsHooks {
   setIfsPower(on: boolean): void;        // live
   setIfsFault(fault: string): void;      // live
   setIfsSpool(lane: number, on: boolean): void; // live
+  setU1Hat(on: boolean): void;           // live: the U1's top cover
+  setU1Plate(on: boolean): void;         // live: ... its build plate
+  setU1Lane(lane: number, state: string): void; // live: ... a lane's spool in, out, run out
+  setU1Tag(lane: number, tag: U1Tag | null): void; // live: ... the tag on it
+  u1Spools(colors: (number | null)[]): void; // the model's spools
   adxlEmulated: Promise<boolean>;        // the accelerometer board is emulated (its cable and firmware rows)
   plugAdxl(on: boolean): void;           // live
   rollbackAdxl(): void;                  // Kiln's own rollback to FLSun's firmware, from its backup
@@ -245,10 +316,14 @@ export interface PeripheralsView {
   adxl(state: AdxlState): void;
   /** Its flash's output on the touchscreen (null: over) */
   adxlLog(line: string | null): void;
+  /** The U1's top cover's fans (rpm: exhaust, filter; session.onWorld) */
+  u1Fans(rpm: number[]): void;
+  /** The U1's lanes: filament at each head's switch (session.onWorld) */
+  u1Lanes(atSwitch: boolean[]): void;
 }
 
 export function peripheralsCard(card: Card, state: PeripheralState, h: PeripheralsHooks): PeripheralsView {
-  const api: PeripheralsView = { vds: () => {}, ifs: () => {}, tagWritten: () => {}, adxl: () => {}, adxlLog: () => {} };
+  const api: PeripheralsView = { vds: () => {}, ifs: () => {}, tagWritten: () => {}, adxl: () => {}, adxlLog: () => {}, u1Fans: () => {}, u1Lanes: () => {} };
   const body = card.body;
   body.classList.add('periph');
   // the switch is a pin; what follows from it is Kiln OS's config's
@@ -267,6 +342,11 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
     if (IFS_PRINTERS.includes(h.printer)) {
       const n = [0, 1, 2, 3].filter((c) => state.ifsSpools & (1 << c)).length;
       parts.push(!state.ifsPlugged ? 'IFS unplugged' : !state.ifsPowered ? 'IFS off' : `IFS, ${n} spool${n === 1 ? '' : 's'}${state.ifsFault ? ', fault' : ''}`);
+    }
+    if (U1_PRINTERS.includes(h.printer)) {
+      const n = state.u1Lanes.filter((l) => l !== 'out').length;
+      parts.push(`${n} spool${n === 1 ? '' : 's'}`, state.hat ? 'top cover' : 'no top cover');
+      if (!state.plate) parts.push('plate off');
     }
     card.setStatus(parts.join(', ') || 'none');
   };
@@ -307,6 +387,15 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
     mark();
     return s;
   };
+
+  // the U1: its own hardware, nothing else
+  if (U1_PRINTERS.includes(h.printer)) {
+    feederRows();
+    plateRow();
+    hatRows();
+    status();
+    return api;
+  }
 
   // the level switch: part of the printer, so first
   if (probeRow) {
@@ -391,6 +480,114 @@ export function peripheralsCard(card: Card, state: PeripheralState, h: Periphera
   if (state.bridge) scaleRow();
   status();
   return api;
+
+  // The U1's four lanes (T0-T3): the spool in each, put in at the feeder's
+  // port, loaded to the head or taken out, run out mid-print; and the tag on
+  // it, which the RFID coil by the spool holder reads (FILAMENT_DT_QUERY)
+  function feederRows() {
+    const sw: HTMLElement[] = [];
+    const sendTag = (i: number) => h.setU1Tag(i, u1TagImage(state, i));
+    const changed = (i: number) => { save(h.printer, state); sendTag(i); h.u1Spools(u1SpoolColors(state)); status(); };
+    for (let i = 0; i < 4; i++) {
+      const box = document.createElement('span');
+      box.className = 'periph-tagbox';
+      const spool = seg([['loaded', 'Loaded'], ['in', 'At port'], ['out', 'None']], () => state.u1Lanes[i], (v) => {
+        if (v === state.u1Lanes[i]) return;
+        state.u1Lanes[i] = v;
+        h.setU1Lane(i, v);
+        changed(i);
+      }, `Lane ${i + 1} spool`);
+      const pick = document.createElement('select');
+      pick.setAttribute('aria-label', `Lane ${i + 1} tag`);
+      for (const [v, text] of [['', 'No tag'], ...U1_TAGS.map((t) => [t.id, t.label])]) {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = text;
+        pick.appendChild(o);
+      }
+      pick.value = state.u1Tags[i] ?? '';
+      const file = document.createElement('input');
+      file.type = 'file';
+      file.accept = '.bin,.dump,.mfd';
+      file.style.display = 'none';
+      file.addEventListener('change', async () => {
+        const f = file.files?.[0];
+        if (!f) return;
+        const b = new Uint8Array(await f.arrayBuffer());
+        if (b.length !== 1024 && b.length !== 540) { alert('A tag dump is 1024 bytes (MIFARE Classic 1K) or 540 (NTAG215)'); return; }
+        state.u1Dumps[i] = btoa(String.fromCharCode(...b));
+        state.u1Tags[i] = 'dump';
+        changed(i);
+      });
+      pick.addEventListener('change', () => {
+        if (pick.value === 'dump') { file.click(); if (!state.u1Dumps[i]) return; }
+        state.u1Tags[i] = pick.value || null;
+        changed(i);
+      });
+      const runOut = document.createElement('button');
+      runOut.type = 'button';
+      runOut.textContent = 'Run out';
+      runOut.title = 'The spool runs out: its tail goes through the feeder and on to the nozzle';
+      runOut.addEventListener('click', () => {
+        if (state.u1Lanes[i] === 'out') return;
+        h.setU1Lane(i, 'end');
+        state.u1Lanes[i] = 'out';
+        changed(i);
+        spool.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === 'out'));
+      });
+      const at = document.createElement('small');
+      sw.push(at);
+      box.append(spool, pick, file, runOut, at);
+      row(`Lane ${i + 1} (T${i})`, box, i ? '' : 'Each lane\'s spool and the tag on it. Loaded: through the feeder to the head; At port: put in at the feeder, '
+        + 'where the feeder pulls it in on its own (FEED_AUTO ... LOAD=1 takes it on to the head); None: taken out. Run out ends the spool mid-print. The RFID reader (two FM175xx '
+        + 'chips, a coil per spool) reads the tag: only MIFARE Classic tags signed by Snapmaker. An unsigned or OpenSpool tag shows as no spool, as on the printer');
+    }
+    api.u1Lanes = (lanes) => lanes.forEach((on, i) => { if (sw[i]) sw[i].textContent = on ? 'at the head' : 'clear of the head'; });
+  }
+
+  // The U1's build plate: on the bed, or taken off for the XYZ offset calibration
+  function plateRow() {
+    row('Build plate', seg([['on', 'On the bed'], ['off', 'Taken off']], () => (state.plate ? 'on' : 'off'), (v) => {
+      if ((v === 'on') === state.plate) return;
+      state.plate = v === 'on';
+      save(h.printer, state);
+      h.setU1Plate(state.plate);
+      status();
+    }, 'Build plate'),
+    'The PEI sheet on the heated bed. The coil probe senses the nearest metal: with the plate off it reads the bare bed '
+      + '1 mm lower, and the calibration hole near the back left corner (13, 234.5) that Snapmaker\'s XYZ offset calibration '
+      + 'probes (XYZ_OFFSET_CALIBRATE: its floor, then its wall in +-Y). Taken off or put back live; '
+      + 'the plate\'s thickness and the hole\'s size are guesses');
+  }
+
+  // The U1's top cover: on or off, and its two fans as the board runs them
+  function hatRows() {
+    let fansRow: HTMLElement | null = null;
+    const fanText = document.createElement('small');
+    const paintFans = () => { if (fansRow) fansRow.style.display = state.hat ? '' : 'none'; };
+    row('Top cover', seg([['off', 'None'], ['on', 'Top cover']], () => (state.hat ? 'on' : 'off'), (v) => {
+      if ((v === 'on') === state.hat) return;
+      state.hat = v === 'on';
+      save(h.printer, state);
+      h.setU1Hat(state.hat);
+      paintFans();
+      status();
+    }, 'Top cover'),
+    'The clear hood over the rim, with its airflow: a recirculation fan through a three-stage filter '
+      + '(G3 pre-filter, coconut-shell activated carbon, H12 HEPA) and an exhaust fan out of the back. '
+      + 'The main board senses it (PA7); Snapmaker\'s [purifier] runs both fans (SET_PURIFIER, M106 P3). '
+      + 'Put on or taken off live');
+    const box = document.createElement('span');
+    box.className = 'periph-tagbox';
+    fanText.textContent = 'Exhaust off, filter fan off';
+    box.appendChild(fanText);
+    fansRow = row('Cover fans', box, 'As the emulated main board turns them (TIM1 PWM, PE15 power); the filter fan\'s tachometer on PA6');
+    paintFans();
+    api.u1Fans = (rpm) => {
+      const f = (r: number) => (r > 0 ? `${Math.round(r)} rpm` : 'off');
+      fanText.textContent = `Exhaust ${f(rpm[0])}, filter fan ${f(rpm[1])}`;
+    };
+  }
 
   // The accelerometer board (the V400's: an ADXL345 on USB)
   function adxlRow() {

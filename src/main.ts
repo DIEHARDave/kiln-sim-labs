@@ -34,7 +34,7 @@ import { isChristmas } from './xmas/season';
 import { showSleigh } from './xmas/sleigh';
 import { Cards, ICONS, consoleCard } from './cards';
 import { testsCard } from './tests';
-import { adxlSetup, loadPeripherals, peripheralsCard, peripheralsConfig, ifsSetup, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
+import { adxlSetup, loadPeripherals, peripheralsCard, peripheralsConfig, ifsSetup, readerSetup, vdsSetup, u1Setup, u1SpoolColors, type PeripheralsView, hasCamera } from './peripherals';
 import * as adxl from './adxlflash';
 import { ADXL_PATH } from './emu/adxlfeed';
 import * as power from './power';
@@ -96,7 +96,8 @@ if (SITE) {
 }
 // ?engine=emulated&printer=flsunt1, flsunv400 or ad5x: an FLSun delta on
 // its emulated board (kiln-flsun-t1, kiln-flsun-v400), the AD5X on its two
-// (kiln-ad5x-mainboard, kiln-ad5x-eboard); m1d, the Sovol M1D, whose boards
+// (kiln-ad5x-mainboard, kiln-ad5x-eboard); u1, the Snapmaker U1 on its five
+// (kiln-u1-main, four kiln-u1-head); m1d, the Sovol M1D, whose boards
 // and klippy run on the server
 const boardProfile = !SITE && engineParam === 'emulated'
   ? BOARD_PROFILES.find((p) => p.id === params.get('printer')) : undefined;
@@ -104,7 +105,7 @@ let profile = emulated
   ? (boardProfile ?? PROFILES.find((p) => p.id === 'creator5pro')!)
   : PROFILES.find((p) => p.id === params.get('printer')) ?? PROFILES[0];
 // the printers the emulated page can boot: the Creator 5 Pro, the deltas,
-// the AD5X, the M1D
+// the AD5X, the U1, the M1D
 const EMULATED_PROFILES = [PROFILES.find((p) => p.id === 'creator5pro')!, ...BOARD_PROFILES];
 let speed = Number(params.get('speed')) || (emulated ? 1 : 5);
 let printer = makePrinter(profile);
@@ -496,9 +497,10 @@ const kilnBuild: KilnBuild = (() => {
     void serverReady.then((on) => {
       if (!on || powerOff) return;
       serverMode = true;
-      row.hidden = false;
-      screenSeg.hidden = false;
-      screenView = stored('kiln-sim.screen') === 'sim' ? 'sim' : 'helix';
+      const helix = profile.helixPanel !== null;
+      row.hidden = !helix;
+      screenSeg.hidden = !helix;
+      screenView = !helix || stored('kiln-sim.screen') === 'sim' ? 'sim' : 'helix';
       paceListeners.forEach((f) => f());
       showScreen();
       layout();
@@ -882,7 +884,9 @@ function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   let simDt = emu || delta || paused ? 0 : dt * speed;
-  if (delta && session) delta.poll(session.board, session.boards['kiln-ad5x-eboard']);
+  // the U1: the world reads its boards' events (u1world.js)
+  if (delta && session && profile.id === 'u1') delta.pollPositions(session.board, session.list.slice(1));
+  else if (delta && session) delta.poll(session.board, session.boards['kiln-ad5x-eboard']);
   if (emu && session) {
     emu.ingest(session.board.readEvents());
     // the toolhead board's events come from the world (onWorld below)
@@ -908,7 +912,7 @@ requestAnimationFrame(frame);
 Object.assign(window as unknown as Record<string, unknown>, { sim: { get printer() { return printer; }, moon, scene, panel, emu, delta, klippy } });
 
 // The Peripherals card: the hardware plugged into the printer's host. On
-// the emulated deltas and AD5X, and on the emulated Creator 5 with Kiln OS's config
+// the emulated deltas, AD5X and U1, and on the emulated Creator 5 with Kiln OS's config
 const periph = (delta && boardProfile?.board && !onServer) || (!delta && emulated && !klipperEngine && kilnConfig)
   ? loadPeripherals(profile.id) : null;
 // the V400's accelerometer board, emulated: the flash it kept (null: none on this printer, or
@@ -916,6 +920,7 @@ const periph = (delta && boardProfile?.board && !onServer) || (!delta && emulate
 const adxlReady = periph && kilnConfig && !powerOff && adxlSetup(periph, profile.id) ? adxl.board() : Promise.resolve(null);
 let periphView: PeripheralsView | null = null;
 if (periph) {
+  if (profile.id === 'u1') { scene.setHat(periph.hat); scene.setPlate(periph.plate); scene.setSpools(u1SpoolColors(periph)); }
   periphView = peripheralsCard(cards.add('peripherals', 'Peripherals', ICONS.peripherals), periph, {
     printer: profile.id,
     kilnConfig,
@@ -936,6 +941,11 @@ if (periph) {
     setIfsPower: (on) => session?.setIfsPower(on),
     setIfsFault: (fault) => session?.setIfsFault(fault),
     setIfsSpool: (lane, on) => session?.setIfsSpool(lane, on),
+    setU1Hat: (on) => { session?.setU1Hat(on); scene.setHat(on); if (!on) scene.setFans([0, 0]); },
+    setU1Plate: (on) => { session?.setU1Plate(on); scene.setPlate(on); },
+    setU1Lane: (lane, st) => session?.setU1Lane(lane, st),
+    setU1Tag: (lane, tag) => session?.setU1Tag(lane, tag),
+    u1Spools: (colors) => scene.setSpools(colors),
     adxlEmulated: adxlReady.then((b) => !!b),
     plugAdxl: (on) => session?.plugUsbBoard(on),
     rollbackAdxl: () => session?.agentRequest('adxl-rollback'),
@@ -990,7 +1000,7 @@ function cameraFeed(on: boolean): void {
   shoot();
 }
 
-// An emulated FLSun delta or AD5X: its boards and klippy
+// An emulated FLSun delta, AD5X or U1: its boards and klippy
 if (delta && klippy && boardProfile?.board && !onServer && !powerOff) {
   const board = boardProfile.board;
   void (async () => {
@@ -1000,7 +1010,7 @@ if (delta && klippy && boardProfile?.board && !onServer && !powerOff) {
       // Kiln OS's own config (its PRINT_START and macros) with ?config=kiln
       config: kilnConfig && board.kilnConfig ? board.kilnConfig : board.config,
       // the accelerometer: Klipper's resonance tools need numpy (Kiln's image has it)
-      packages: periph && adxlSetup(periph, profile.id) ? ['numpy'] : undefined,
+      packages: periph && adxlSetup(periph, profile.id) ? ['numpy'] : board.packages,
       // the accelerometer's board, emulated: it keeps its flash
       usbBoard: adxlBoard && periph ? { machine: 'kiln-flsun-v400-adxl', path: ADXL_PATH, flash: adxlBoard.flash, plugged: periph.adxlPlugged } : undefined,
       onUsbBoard: () => { const flash = session?.usbBoardFlash(); if (flash) void adxl.keep({ flash }); },
@@ -1021,6 +1031,7 @@ if (delta && klippy && boardProfile?.board && !onServer && !powerOff) {
         vds: vdsSetup(periph, profile.id),
         ifs: ifsSetup(periph, profile.id),
         adxl: adxlSetup(periph, profile.id) && profile.delta ? { delta: profile.delta, files: adxlBoard?.files } : undefined,
+        u1: u1Setup(periph, profile.id),
       } : undefined,
       onVds: (v) => periphView?.vds(v),
       onIfs: (lanes, head) => { periphView?.ifs(lanes, head); scene.setLanes(lanes); },
@@ -1031,6 +1042,13 @@ if (delta && klippy && boardProfile?.board && !onServer && !powerOff) {
       onResponse: (s) => klippy.console(s, s.startsWith('!!') ? 'error' : 'response'),
       onStatus: (st) => { emuStage = ''; klippy.push(st); delta.applyStatus(st); },
       onExit: (r) => { emuStage = `klippy exited (${String(r)})`; },
+      // the U1's world: the tool on the carriage, the cover's fans, the lanes
+      onWorld: (w) => {
+        delta.activeTool = w.tool;
+        if (w.fans) { periphView?.u1Fans(w.fans); scene.setFans(w.fans); }
+        if (w.lanes) periphView?.u1Lanes(w.lanes);
+        for (const l of w.log) klippy.console(`world: ${l}`, 'response');
+      },
     }).then((s) => {
       session = s;
       applyPace();

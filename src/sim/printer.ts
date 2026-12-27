@@ -22,8 +22,9 @@ export type PrintState = 'standby' | 'printing' | 'paused' | 'complete' | 'cance
 export interface Deposit {
   from: [number, number, number];
   to: [number, number, number];
-  tool?: number; // the tool that laid it, on a printer with several
   move: Move;
+  // the tool that laid it, on a tool changer (profile.toolChanger)
+  tool?: number;
 }
 
 export interface ConsoleLine {
@@ -46,9 +47,23 @@ export class SimPrinter {
   profile: PrinterProfile;
   time = 0;
   planner: Planner;
-  extruder: Heater;
+  // one hotend a tool (a tool changer has several: extruder, extruder1, ...)
+  tools: Heater[];
   bed: Heater;
   fanSpeed = 0;
+  // the tool on the head (a tool changer: profile.toolChanger), -1 none
+  activeTool = 0;
+  // the hotend of the tool on the head (the first with none)
+  get extruder(): Heater {
+    return this.tools[Math.max(0, this.activeTool)] ?? this.tools[0];
+  }
+  // Klipper's heater names: extruder, extruder1 ..., heater_bed
+  heaterByName(name: string): Heater | null {
+    const n = name.toLowerCase();
+    if (n === 'heater_bed') return this.bed;
+    const m = /^extruder(\d*)$/.exec(n);
+    return m ? this.tools[m[1] ? Number(m[1]) : 0] ?? null : null;
+  }
   state: 'ready' | 'shutdown' = 'ready';
   stateMessage = 'Printer is ready';
   homed = new Set<'x' | 'y' | 'z'>();
@@ -85,7 +100,7 @@ export class SimPrinter {
   constructor(profile: PrinterProfile) {
     this.profile = profile;
     this.planner = new Planner({ ...profile.limits });
-    this.extruder = new Heater(profile.extruder);
+    this.tools = Array.from({ length: profile.toolChanger?.docks.length ?? 1 }, () => new Heater(profile.extruder));
     this.bed = new Heater(profile.bed);
     // the carriage sits mid-bed, Z at its endstop's side, until homed
     const mx = (profile.min[0] + profile.max[0]) / 2;
@@ -151,7 +166,7 @@ export class SimPrinter {
     this.job = null;
     this.wait = null;
     this.planner.dropQueued();
-    this.extruder.target = 0;
+    for (const t of this.tools) t.target = 0;
     this.bed.target = 0;
     this.fanSpeed = 0;
     this.printState = 'cancelled';
@@ -168,7 +183,7 @@ export class SimPrinter {
     this.commanded = this.livePosition();
     this.planner = new Planner({ ...this.profile.limits });
     this.planner.reset(this.time);
-    this.extruder.target = 0;
+    for (const t of this.tools) t.target = 0;
     this.bed.target = 0;
     this.fanSpeed = 0;
     this.homed.clear();
@@ -192,7 +207,7 @@ export class SimPrinter {
     this.stateMessage = msg;
     this.planner.reset(this.time);
     this.commanded = this.livePosition();
-    this.extruder.target = 0;
+    for (const t of this.tools) t.target = 0;
     this.bed.target = 0;
     this.fanSpeed = 0;
     this.scriptQueue = [];
@@ -215,7 +230,7 @@ export class SimPrinter {
     let left = dt;
     while (left > 0) {
       const h = Math.min(0.1, left);
-      this.extruder.step(h);
+      for (const t of this.tools) t.step(h);
       this.bed.step(h);
       left -= h;
     }
@@ -383,8 +398,12 @@ export class SimPrinter {
       case 'M104':
       case 'M109': {
         const t = num(p, 'S', 0);
-        this.extruder.setTarget(t);
-        if (c.cmd === 'M109' && t > 0) this.waitFor(() => this.extruder.atTarget(), 'extruder');
+        // T: that tool's hotend, as Klipper's M104/M109 T
+        const tool = p.T !== undefined ? num(p, 'T', 0) : Math.max(0, this.activeTool);
+        const heater = this.tools[tool];
+        if (!heater) throw new Error(`Invalid extruder T${tool}`);
+        heater.setTarget(t);
+        if (c.cmd === 'M109' && t > 0) this.waitFor(() => heater.atTarget(), tool ? `extruder${tool}` : 'extruder');
         return;
       }
       case 'M140':
@@ -396,14 +415,14 @@ export class SimPrinter {
       }
       case 'SET_HEATER_TEMPERATURE': {
         const h = (p.HEATER || '').toLowerCase();
-        const heater = h === 'extruder' ? this.extruder : h === 'heater_bed' ? this.bed : null;
+        const heater = this.heaterByName(h);
         if (!heater) throw new Error(`Unknown heater '${p.HEATER}'`);
         heater.setTarget(num(p, 'TARGET', 0));
         return;
       }
       case 'TEMPERATURE_WAIT': {
         const s = (p.SENSOR || '').toLowerCase();
-        const heater = s === 'extruder' ? this.extruder : s === 'heater_bed' ? this.bed : null;
+        const heater = this.heaterByName(s);
         if (!heater) throw new Error(`Unknown sensor '${p.SENSOR}'`);
         const min = num(p, 'MINIMUM', -Infinity);
         const max = num(p, 'MAXIMUM', Infinity);
@@ -411,7 +430,7 @@ export class SimPrinter {
         return;
       }
       case 'TURN_OFF_HEATERS':
-        this.extruder.target = 0;
+        for (const t of this.tools) t.target = 0;
         this.bed.target = 0;
         return;
       case 'M106':
@@ -533,10 +552,43 @@ export class SimPrinter {
       case 'HELP':
         this.log('response', 'Simulated: G0 G1 G2 G3 G4 G17 G21 G28 G90 G91 G92 M82 M83 M84 M104 M106 M107 M109 M112 M117 M140 M190 M204 M220 M221 M400 SET_GCODE_OFFSET SET_HEATER_TEMPERATURE SET_FAN_SPEED SET_VELOCITY_LIMIT TURN_OFF_HEATERS SET_PRESSURE_ADVANCE PRINT_START PRINT_END PAUSE RESUME CANCEL_PRINT FIRMWARE_RESTART GET_POSITION STATUS');
         return;
+      case '_SIM_GO': {
+        // the tool changer's moves, in machine coordinates (toolChange)
+        const t = [...this.commanded] as Vec4;
+        t[0] = num(p, 'X', t[0]);
+        t[1] = num(p, 'Y', t[1]);
+        this.moveTo(t, num(p, 'F', 100));
+        return;
+      }
+      case '_SIM_TOOL':
+        this.activeTool = num(p, 'T', -1);
+        return;
       default:
-        if (/^T\d+$/.test(c.cmd)) return; // tool change: one tool in the simulation
+        if (/^T\d+$/.test(c.cmd)) return this.toolChange(Number(c.cmd.slice(1)));
         this.log('error', `Unknown command:"${c.cmd}" (skipped)`);
     }
+  }
+
+  // Tn on a tool changer: the held tool back to its dock, the new one
+  // picked from its own, then back where the head was. One tool and no
+  // changer: nothing to do
+  private toolChange(n: number): void {
+    const tc = this.profile.toolChanger;
+    if (!tc || n === this.activeTool) return;
+    if (n >= tc.docks.length) throw new Error(`T${n}: no such tool`);
+    if (!this.homed.has('x') || !this.homed.has('y')) throw new Error(`T${n}: home X and Y first`);
+    const back = this.commanded;
+    const F = `F=${tc.speed}`;
+    const lines: string[] = [];
+    const visit = (d: [number, number], tool: number) => {
+      lines.push(`_SIM_GO X=${d[0]} Y=${d[1] - tc.approach} ${F}`, `_SIM_GO X=${d[0]} Y=${d[1]} F=${tc.speed / 4}`,
+        'M400', `_SIM_TOOL T=${tool}`, `_SIM_GO X=${d[0]} Y=${d[1] - tc.approach} F=${tc.speed / 4}`);
+    };
+    if (this.activeTool >= 0) visit(tc.docks[this.activeTool], -1);
+    visit(tc.docks[n], n);
+    lines.push(`_SIM_GO X=${back[0]} Y=${back[1]} ${F}`);
+    this.log('response', `T${n}: tool change`);
+    this.runInline(lines);
   }
 
   // Lines that a macro expands to, run before anything else queued
@@ -660,6 +712,7 @@ export class SimPrinter {
         from: [start[0], start[1], start[2]],
         to: [end[0], end[1], end[2]],
         move: m,
+        ...(this.profile.toolChanger ? { tool: this.activeTool } : {}),
       });
     }
   }
