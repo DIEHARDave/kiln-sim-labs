@@ -721,9 +721,9 @@ export class Creator5Model {
       const q = Math.SQRT1_2;
       // (n: out of its face, h: up, r: along it, toward the door)
       const at = new THREE.Matrix4().makeBasis(new THREE.Vector3(q, 0, -q), new THREE.Vector3(0, 1, 0), new THREE.Vector3(q, 0, q))
-        .setPosition(X0 + 25, st, -(Yf + 25));
+        .setPosition(X0 + 18.5, st, -(Yf + 27));
       const hull: THREE.Vector3[] = [];
-      for (const [n, h0, h1, r] of [[16, 4, 27, 19], [11.5, 0, 31, 23.5], [3, 0, 31, 23.5], [-21, 0, 9, 11]])
+      for (const [n, h0, h1, r] of [[16, 4, 27, 19], [11.5, 0, 31, 23.5], [3, 0, 31, 23.5], [-16, 0, 9, 11]])
         for (const h of [h0, h1]) for (const side of [-1, 1]) hull.push(new THREE.Vector3(n, h, side * r));
       const shell = new ConvexGeometry(hull);
       // (the batch's other shapes carry texture coordinates and an index)
@@ -736,8 +736,10 @@ export class Creator5Model {
       face(M.black, 5, 15.5, -8.5);
       face(M.silver, 2.6, 15.5, -8.5, 16.2);
       face(M.bodyDark, 1.6, 15.5, 2.5);
-      b.add(new THREE.CylinderGeometry(5, 5, 8, 20).rotateZ(-Math.PI / 2).translate(4, 22, 25), M.shell, at);
-      face(M.hole, 3.2, 22, 25, 7.8);
+      // the ear, its screw going down into the shelf (the owner)
+      b.add(new THREE.CylinderGeometry(4.2, 4.2, 12, 24).translate(-1, 6, 27.3), M.shell, at);
+      b.add(new THREE.CylinderGeometry(3, 3, 0.4, 24).translate(-1, 12, 27.3), M.hole, at);
+      b.add(new THREE.CylinderGeometry(2.1, 2.1, 0.4, 16).translate(-1, 12.2, 27.3), M.screw, at);
     }
     // The left wall (-X) inside: a plastic shroud with the ducts behind it
     // and a pocket, open to the chamber, for each Z column (the owner: the
