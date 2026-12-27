@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AdxlFeed, ADXL_PATH } from '../src/emu/adxlfeed';
+import { AdxlFeed, ADXL_PATH, chipOn } from '../src/emu/adxlfeed';
 import { adxlSetup, loadPeripherals, peripheralsConfig } from '../src/peripherals';
 import { carriages } from '../src/sim/delta';
 import { FLSUN_V400 } from '../src/sim/profiles';
@@ -13,6 +13,8 @@ describe('the V400\'s accelerometer', () => {
     const cfg = peripheralsConfig(s, 'flsunv400', false);
     expect(cfg).toContain(`[mcu adxl345Mcu]\nserial: ${ADXL_PATH}\n`);
     expect(cfg).toContain('[resonance_tester]');
+    // emulated: Kiln OS sets it up
+    expect(peripheralsConfig(s, 'flsunv400', true, true)).toBe('');
     expect(adxlSetup(s, 'flsunt1')).toBe(false);
     expect(peripheralsConfig(s, 'flsunt1', false)).toBe('');
     // with the level switch unplugged (Kiln OS's config): both
@@ -36,5 +38,21 @@ describe('the V400\'s accelerometer', () => {
     expect(ax * 0.003774 * 9.80665).toBeCloseTo(5, 1);
     expect(Math.abs(ay)).toBeLessThanOrEqual(1);
     expect(az).toBe(256); // 1 g at 3.9 mg
+  });
+
+  it('gets an axis when it changes, and again when the board had no room for it', () => {
+    const got: number[][] = [];
+    let room = true;
+    const chip = chipOn({ setValue: (u, i, v) => { if (room) got.push([u, i, v]); return room; } });
+    chip.setAccel(0, 0, 256); // the board's own start
+    expect(got).toEqual([]);
+    chip.setAccel(5, 0, 256);
+    chip.setAccel(5, 0, 256);
+    expect(got).toEqual([[0, 0, 5]]);
+    room = false;
+    chip.setAccel(5, -3, 256);
+    room = true;
+    chip.setAccel(5, -3, 256);
+    expect(got).toEqual([[0, 0, 5], [0, 1, -3]]);
   });
 });

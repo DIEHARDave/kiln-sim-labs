@@ -406,6 +406,46 @@ Its **Printer host** setting puts Moonraker and HelixScreen under the CPU
 and memory of the T1's or the V400's host (measured on them), and the
 **Host load** card shows their load against it (`server/README.md`).
 
+#### The V400's accelerometer board
+
+The V400's ADXL345 sits on a USB board of its own, with its own chip (an
+STM32F103 clone) and Klipper on it. `qemu/hw/arm/kiln_adxl.c` (machine
+`kiln-flsun-v400-adxl`) is that board: the chip's whole flash and its
+controller, with the read protection FLSun sets, the USB device
+controller with a host at the other end, SPI and the ADXL345. It boots
+what FLSun ships, Klipper v0.10, and keeps what is written to its flash.
+
+In the page it is the Peripherals card's **Accelerometer**, with
+`&config=kiln`. Kiln OS can't use FLSun's firmware, so it does what it does
+on the printer: it checks the board before Klipper starts, asks on the
+screen (**Flash** or **Keep stock**), and flashes its own firmware in
+place, over USB. The tool is Kiln's (`kiln-flsun-adxl`), as is Klipper's
+side (`[kiln_flsun_mcu]`, `KILN_ADXL`, `KILN_ADXL_FLASH`);
+`py/kiln_adxl.py` stands in for what starts it, the printer's init and its
+root agent. The browser keeps the board's flash and Kiln's backup of
+FLSun's firmware across reloads. The card has the board's cable, live;
+**Roll back**, the tool's own rollback from that backup; and **As
+shipped**, a board with FLSun's firmware and no backup. A flash is some
+40,000 exchanges with the board, one after the other: about 2 minutes on
+the printer, longer here, with the printer's clock nearly standing still
+meanwhile.
+
+`py/stage.sh` needs three things for it: a Kiln OS tree with the tool
+(`KILN_FLSUN`; no release has it yet), a build of Kiln's firmware for the
+board (`KILN_ADXL_FW=<dir>`: `klipper.bin`, `klipper.dict`,
+`ramflash.bin`, `shim.bin`), and a dump of a board's flash as FLSun ships
+it, 128 KB (`KILN_ADXL_FLASH=<file>`, or `stock.bin` in that folder). None
+is in this repository. Without them the accelerometer is Klipper's code in
+WebAssembly, already set up, with nothing to flash.
+
+Natively, on a pty, with any Klipper built for the board (STM32F103, no
+boot loader, USB) as the flash's start:
+
+```sh
+truncate -s 128K flash.bin && dd if=out/klipper.bin of=flash.bin conv=notrunc
+qemu-system-arm -M kiln-flsun-v400-adxl,flash=flash.bin -display none -serial pty -icount shift=0,align=off,sleep=on
+```
+
 ### The Flashforge AD5X's two boards
 
 The AD5X's main board and toolhead board are the same N32G455 as the

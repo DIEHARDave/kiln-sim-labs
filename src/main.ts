@@ -35,6 +35,8 @@ import { showSleigh } from './xmas/sleigh';
 import { Cards, ICONS, consoleCard } from './cards';
 import { testsCard } from './tests';
 import { adxlSetup, loadPeripherals, peripheralsCard, peripheralsConfig, ifsSetup, readerSetup, vdsSetup, type PeripheralsView, hasCamera } from './peripherals';
+import * as adxl from './adxlflash';
+import { ADXL_PATH } from './emu/adxlfeed';
 import * as power from './power';
 import { store, stored } from './storage';
 import { getLimits, setHost, hostLoadCard } from './hostload';
@@ -909,6 +911,9 @@ Object.assign(window as unknown as Record<string, unknown>, { sim: { get printer
 // the emulated deltas and AD5X, and on the emulated Creator 5 with Kiln OS's config
 const periph = (delta && boardProfile?.board && !onServer) || (!delta && emulated && !klipperEngine && kilnConfig)
   ? loadPeripherals(profile.id) : null;
+// the V400's accelerometer board, emulated: the flash it kept (null: none on this printer, or
+// no image of FLSun's firmware here: the board in WebAssembly then)
+const adxlReady = periph && kilnConfig && !powerOff && adxlSetup(periph, profile.id) ? adxl.board() : Promise.resolve(null);
 let periphView: PeripheralsView | null = null;
 if (periph) {
   periphView = peripheralsCard(cards.add('peripherals', 'Peripherals', ICONS.peripherals), periph, {
@@ -931,6 +936,10 @@ if (periph) {
     setIfsPower: (on) => session?.setIfsPower(on),
     setIfsFault: (fault) => session?.setIfsFault(fault),
     setIfsSpool: (lane, on) => session?.setIfsSpool(lane, on),
+    adxlEmulated: adxlReady.then((b) => !!b),
+    plugAdxl: (on) => session?.plugUsbBoard(on),
+    rollbackAdxl: () => session?.agentRequest('adxl-rollback'),
+    renewAdxl: () => adxl.forget(),
     server: serverReady,
   });
   void serverReady.then((on) => { if (on && !powerOff && hasCamera(profile.id)) cameraFeed(periph.camera); });
@@ -985,24 +994,33 @@ function cameraFeed(on: boolean): void {
 if (delta && klippy && boardProfile?.board && !onServer && !powerOff) {
   const board = boardProfile.board;
   void (async () => {
-    const [disk, bridge] = await Promise.all([diskReady, serverReady]);
+    const [disk, bridge, adxlBoard] = await Promise.all([diskReady, serverReady, adxlReady]);
     startSession({
       ...board,
       // Kiln OS's own config (its PRINT_START and macros) with ?config=kiln
       config: kilnConfig && board.kilnConfig ? board.kilnConfig : board.config,
       // the accelerometer: Klipper's resonance tools need numpy (Kiln's image has it)
       packages: periph && adxlSetup(periph, profile.id) ? ['numpy'] : undefined,
+      // the accelerometer's board, emulated: it keeps its flash
+      usbBoard: adxlBoard && periph ? { machine: 'kiln-flsun-v400-adxl', path: ADXL_PATH, flash: adxlBoard.flash, plugged: periph.adxlPlugged } : undefined,
+      onUsbBoard: () => { const flash = session?.usbBoardFlash(); if (flash) void adxl.keep({ flash }); },
+      onAdxlState: (json) => periphView?.adxl(JSON.parse(json)),
+      onAdxlFiles: (files) => { const flash = session?.usbBoardFlash() ?? undefined; void adxl.keep(flash ? { flash, files } : { files }); },
+      onScreenLog: (title, line) => {
+        periphView?.adxlLog(line);
+        if (line !== null) klippy.console(`${title.split(' - ')[0]}: ${line}`, 'response');
+      },
       speed,
       disk,
       bridge, // a real Moonraker and HelixScreen on this klippy (server/)
       printerName: `${boardProfile.name} (sim)`,
       peripherals: periph ? {
-        cfg: peripheralsConfig(periph, profile.id, kilnConfig),
+        cfg: peripheralsConfig(periph, profile.id, kilnConfig, !!adxlBoard),
         reader: readerSetup(periph),
         camera: periph.camera,
         vds: vdsSetup(periph, profile.id),
         ifs: ifsSetup(periph, profile.id),
-        adxl: adxlSetup(periph, profile.id) && profile.delta ? { delta: profile.delta } : undefined,
+        adxl: adxlSetup(periph, profile.id) && profile.delta ? { delta: profile.delta, files: adxlBoard?.files } : undefined,
       } : undefined,
       onVds: (v) => periphView?.vds(v),
       onIfs: (lanes, head) => { periphView?.ifs(lanes, head); scene.setLanes(lanes); },
