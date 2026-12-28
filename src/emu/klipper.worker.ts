@@ -23,6 +23,8 @@ export type ToKlipper =
   | { kind: 'file'; name: string; text: string }
   | { kind: 'speed'; speed: number }
   | { kind: 'pause'; paused: boolean }
+  // the build plate on the bed or taken off, by hand
+  | { kind: 'plate'; on: boolean }
   // the printer host klippy's work is charged as (null: none)
   | { kind: 'host'; host: string | null }
   // the plug pulled: the disk as it is, and nothing more runs
@@ -63,6 +65,7 @@ const GCODES = '/home/klipper/printer_data/gcodes';
 const post = (m: FromKlipper) => (self as unknown as Worker).postMessage(m);
 let host: { gcode(l: string): void; run(c: string): Promise<unknown>; api(m: unknown): void; setChargeHost(h: string | null): void } | null = null;
 const pending: string[] = [];
+let plate = true, setPlate: ((on: boolean) => void) | null = null;
 let recentMotion: ((seconds: number) => number[][]) | null = null;
 let speed = 1; // printer seconds per wall second, at most
 let paused = false; // the simulation held: klippy waits, so the boards do
@@ -176,7 +179,7 @@ async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
   const printer = KLIPPER_PRINTERS[m.printer];
   store.setDevice(DEVICES[m.printer]);
   const log = (text: string) => post({ kind: 'log', text });
-  post({ kind: 'stage', text: 'Starting the three boards…' });
+  post({ kind: 'stage', text: 'Starting the boards…' });
   const boards = await Promise.all(printer.boards(m.motors).map(async (b) => ({
     path: b.path,
     board: await WasmBoard.create({
@@ -202,6 +205,8 @@ async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
 
   const { world, devices } = await printer.world(boards.map((b) => b.board), !!m.plantModel);
   recentMotion = (seconds) => world.recentMotion(seconds);
+  setPlate = world.setPlate ?? null;
+  setPlate?.(plate);
   let posted = 0;
   const postWorld = () => {
     posted = performance.now();
@@ -278,6 +283,9 @@ self.onmessage = (e: MessageEvent<ToKlipper>) => {
     if (main) base = { wall: performance.now(), emu: main.parkTime() / 1e9 };
   } else if (m.kind === 'pause') {
     paused = m.paused;
+  } else if (m.kind === 'plate') {
+    plate = m.on;
+    setPlate?.(plate);
   } else if (m.kind === 'host') {
     chargeHost = m.host;
     host?.setChargeHost(chargeHost);

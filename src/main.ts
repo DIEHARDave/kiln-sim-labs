@@ -208,6 +208,33 @@ document.getElementById('clear-bed')?.addEventListener('click', () => {
   scene.resetPart();
 });
 
+// The Creator 5's build plate: a run on the alignment bowl, which is under
+// it, asks for it off, then on again. The hands are the visitor's
+let plateOn = true, plateAsked: boolean | null = null; // where the printer asks for it
+const plateButton = document.getElementById('build-plate') as HTMLButtonElement | null;
+const showPlateButton = () => {
+  if (!plateButton) return;
+  plateButton.textContent = plateOn ? 'Take the build plate off' : 'Put the build plate back on';
+  plateButton.classList.toggle('asked', plateAsked !== null && plateAsked !== plateOn);
+};
+const plateQuestion = (line: string) => {
+  const m = /action:prompt_(begin|end)\s*(.*)/.exec(line);
+  if (!m) return;
+  plateAsked = m[1] === 'end' ? null : /^Build plate off/.test(m[2]) ? false : /^Build plate on/.test(m[2]) ? true : null;
+  showPlateButton();
+};
+if (plateButton && klipperEngine && profile.id === 'creator5pro') {
+  plateButton.hidden = false;
+  plateButton.addEventListener('click', () => {
+    if (!ksession) return;
+    plateOn = !plateOn;
+    if (!plateOn) { (emu ?? printer).clearBed(); scene.resetPart(); } // what lies on it goes with it
+    ksession.setPlate(plateOn);
+    scene.setPlate(plateOn);
+    showPlateButton();
+  });
+}
+
 // On Kiln's Klipper the head is where the world puts it, the motion the
 // world just recorded; the simulated printer has its planner's
 const recordedMotion: MotionSource = {
@@ -1109,7 +1136,7 @@ if (klipperEngine && emu && klippy && !reloading && !powerOff) {
       onStage: (s) => { if (s) { emuStage = s; klippy.console(s, 'response'); } },
       onKlippyLoad: (here, host) => { klippyLoad = { here, host, at: performance.now() }; },
       onLog: log,
-      onResponse: (s) => klippy.console(s, s.startsWith('!!') ? 'error' : 'response'),
+      onResponse: (s) => { plateQuestion(s); klippy.console(s, s.startsWith('!!') ? 'error' : 'response'); },
       onStatus: (st) => { emuStage = ''; const s = withActiveExtruder(st); klippy.push(s); emu.applyStatus(s); },
       onExit: (r) => { emuStage = `klippy exited (${String(r)})`; },
       onWorld: (w) => {

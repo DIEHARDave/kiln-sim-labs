@@ -25,6 +25,7 @@
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BOWL } from '../emu/c5sense.js';
 import { DIM, DOCKS, TOOL_FRONT } from '../emu/c5docks.js';
 import type { PrinterProfile } from '../sim/profiles';
 import { Belt, type Wrap } from './belt';
@@ -304,6 +305,8 @@ export class Creator5Model {
   beam = new THREE.Group();
   head = new THREE.Group();
   bedHeat: THREE.MeshStandardMaterial;
+  private sheet!: THREE.Mesh;
+  private bowl!: THREE.Group;
   nozzleTip: THREE.MeshStandardMaterial;
   fanBlades!: THREE.Group;
   screenFace: THREE.Mesh | null = null; // the touchscreen's picture
@@ -908,6 +911,39 @@ export class Creator5Model {
     const surf = new THREE.Mesh(sg, this.bedHeat);
     surf.position.y = -1.5;
     this.bed.add(surf);
+    this.sheet = surf;
+    this.bowl = this.buildBowl();
+    this.bowl.visible = false;
+    this.bed.add(this.bowl);
+  }
+
+  // The tool alignment bowl under the sheet: a metal cup in a cutout of the
+  // bed (where and how large: c5sense.js). Drawn on the carrier, seen with
+  // the sheet off
+  private buildBowl(): THREE.Group {
+    const g = new THREE.Group();
+    const [x, y] = BOWL.nozzle;
+    const top = -1.5;
+    const flat = (geo: THREE.BufferGeometry, m: THREE.Material, h: number) => {
+      const o = new THREE.Mesh(geo.rotateX(-Math.PI / 2), m);
+      o.position.set(x, h, -y);
+      g.add(o);
+    };
+    const metal = mat(0xc9a86a, { metalness: 0.8, roughness: 0.35, side: THREE.DoubleSide });
+    flat(new THREE.CircleGeometry(BOWL.cutout, 48), mat(0x0b0c0e, { roughness: 1 }), top + 0.15);
+    for (const a of [Math.PI / 4, -Math.PI / 4]) // the sprung cross it stands on
+      flat(new THREE.PlaneGeometry(2 * BOWL.cutout, 3).rotateZ(a), metal, top + 0.25);
+    flat(new THREE.CircleGeometry(BOWL.rim, 48), metal, top + 0.35);
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(BOWL.rim, BOWL.rim, BOWL.wall, 48, 1, true), metal);
+    wall.position.set(x, top + 0.35 + BOWL.wall / 2, -y);
+    g.add(wall);
+    return g;
+  }
+
+  /** The build plate: the sheet on the bed, or taken off (the bowl shows) */
+  setPlate(on: boolean): void {
+    this.sheet.visible = on;
+    this.bowl.visible = !on;
   }
 
   // The Z columns: a dark channel, the lead screw (threaded), the smooth

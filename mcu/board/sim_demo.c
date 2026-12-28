@@ -25,8 +25,10 @@
 #include "stepglue_foc.h"
 #include "stepglue_hw.h"
 #include "sim_motor.h"
+#include "sim_shake.h"
 
 #define PI 3.14159265358979323846
+#define SHAKE_MM_PER_RAD 6.4168f // the X and Y pulleys: 40.318 mm a turn
 
 static struct {
     uint8_t created, known, has_last, pp;
@@ -150,6 +152,11 @@ sim_demo_stagec_run(uint8_t ch, const struct stagec_in *in)
     if (b < 0)
         b += per_turn;
     sense_at(ch, ((float)b + in->off) * (float)(2 * PI) / (float)per_turn, in->cur);
+    // For the accelerometer: this motor's belt, and its ripple's angle as
+    // the glue counts it (a full step back)
+    shake_motor(ch, demo[ch].angle * SHAKE_MM_PER_RAD,
+                ((float)(b - (int32_t)demo[ch].usteps) + in->off) * (float)(2 * PI) / (float)per_turn,
+                in->vel / (float)per_turn, in->rip, SHAKE_MM_PER_RAD / demo[ch].pp);
     return 0;
 }
 
@@ -214,6 +221,8 @@ stagec_foc_set_flux(uint8_t ch, float angle, float ia, float ib)
 void
 sim_plant_step(uint8_t ch, float va, float vb, float dt, int on)
 {
+    if (ch == 2)
+        shake_step(dt); // every period, after the last motor
 }
 
 void

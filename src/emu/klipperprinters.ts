@@ -12,6 +12,7 @@ import c5MainWasm from '../mcu/wasm/main.wasm?url';
 import c5FocWasm from '../mcu/wasm/main-foc.wasm?url';
 import c5EboardWasm from '../mcu/wasm/eboard.wasm?url';
 import c5HeaterWasm from '../mcu/wasm/heater.wasm?url';
+import c5LevelWasm from '../mcu/wasm/level.wasm?url';
 import adZip from '../kiln/klippy-ad5x.zip?url';
 import adMainWasm from '../mcu/wasm/ad5x-main.wasm?url';
 import adEboardWasm from '../mcu/wasm/ad5x-eboard.wasm?url';
@@ -46,6 +47,8 @@ export interface World {
   events(): number[][];
   tool(): number;
   filaments?(): Filaments;
+  /** the build plate on or off the bed (the Creator 5's bowl is under it) */
+  setPlate?(on: boolean): void;
 }
 
 export interface KlipperPrinterSetup {
@@ -64,16 +67,18 @@ const creator5pro: KlipperPrinterSetup = {
       : { name: 'main', path: '/dev/ttyS2', load: () => import('../mcu/wasm/main.mjs'), wasm: c5MainWasm, dict: () => import('../mcu/wasm/main.dict?raw') },
     { name: 'eboard', path: '/dev/ttyS5', load: () => import('../mcu/wasm/eboard.mjs'), wasm: c5EboardWasm, dict: () => import('../mcu/wasm/eboard.dict?raw') },
     { name: 'heater', path: '/dev/ttyS4', load: () => import('../mcu/wasm/heater.mjs'), wasm: c5HeaterWasm, dict: () => import('../mcu/wasm/heater.dict?raw') },
+    { name: 'level', path: '/dev/ttyS7', load: () => import('../mcu/wasm/level.mjs'), wasm: c5LevelWasm, dict: () => import('../mcu/wasm/level.dict?raw') },
   ],
-  async world([main, eboard, heater], plantModel) {
+  async world([main, eboard, heater, level], plantModel) {
     const [{ C5World }, { C5Thermal }] = await Promise.all([import('./world.js'), import('./thermal.js')]);
     main.setPlantModel(plantModel);
-    const w = new C5World({ main, eboard, heater, thermal: new C5Thermal({ heater, main }), probe: true, forward: true, path: true });
+    const w = new C5World({ main, eboard, heater, level, thermal: new C5Thermal({ heater, main }), probe: true, forward: true, path: true });
     return {
       world: {
         update: () => w.update(), position: () => w.position(), takePath: () => w.takePath(),
         recentMotion: (s) => w.recentMotion(s), log: w.log,
         angles: () => main.motorAngles(), events: () => w.takeEboardEvents(), tool: () => w.heldTool(),
+        setPlate: (on) => w.setPlate(on),
       },
     };
   },

@@ -8,6 +8,7 @@
 // Copyright (C) 2026  Hunter Laux
 
 import { AT_DOCK_MM, DOCKS, SWEEP_MM, collision } from './c5docks.js';
+import { C5Sense } from './c5sense.js';
 import { HeadPath, RecentMotion } from './headpath.js';
 
 const TAU = Math.PI * 2;
@@ -75,14 +76,16 @@ export class C5World {
    * @param {import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard} [o.heater]  the heater board (dock and grip switches):
    *   without it, no tool changer
    * @param {number[][]} [o.docks]  the carriage's X, Y at each tool's dock
-   * @param {{noGrip?: boolean, missing?: number[]}} [o.faults]  faults to test with
+   * @param {import('./wasmboard.js').WasmBoard} [o.level]  the level board: the alignment bowl's sensor (c5sense.js)
+   * @param {{noGrip?: boolean, missing?: number[], dirty?: number[], carriage?: number[], belts?: number}} [o.faults]  faults to test with
+   *   (dirty, belts: c5sense.js; carriage: put back [x, y] mm off, so X and Y home that far from before)
    * @param {boolean} [o.forward]  keep the toolhead board's events for takeEboardEvents()
    * @param {{ update(): void }} [o.thermal]  the heaters, for boards that don't model them (thermal.js)
    * @param {boolean} [o.probe]  drive the toolhead's probe frequency (boards with Kiln's frequency counter)
    * @param {boolean} [o.path]  keep the head's path and filament for takePath() (needs the heater board:
    *   the extruder's steps are counted with the tool changer's), and its last seconds for recentMotion()
    */
-  constructor({ main, eboard, heater, origin = [155, 130, 10], rd = { a: 40.318, b: 40.484, z: 8 / 2.4 },
+  constructor({ main, eboard, heater, level, origin = [155, 130, 10], rd = { a: 40.318, b: 40.484, z: 8 / 2.4 },
                 docks = DOCKS.map((d) => [...d]), faults = {}, forward = false, thermal, probe = false, path = false }) {
     this.thermal = thermal;
     this.probe = probe;
@@ -103,6 +106,7 @@ export class C5World {
     // faults to test with: noGrip (closing the grip takes no tool),
     // missing: [n...] (those docks are empty)
     this.faults = { noGrip: false, missing: [], ...faults };
+    this.sense = new C5Sense({ main, eboard, level, faults: this.faults });
     this.grip = { mm: 0, dir: 1 };
     this.extruder = { mm: 0, dir: 1, encoderAt: 0, level: [0, 0, 0, 0] };
     this.updates = 0;
@@ -220,6 +224,11 @@ export class C5World {
     }
   }
 
+  /** The build plate on the bed, or taken off (the alignment bowl is under it) */
+  setPlate(on) {
+    this.sense.plate = !!on;
+  }
+
   /** The tool on the carriage (0-3), or -1 */
   heldTool() {
     return this.tools.findIndex((t) => t.held);
@@ -248,16 +257,18 @@ export class C5World {
   update() {
     this.updates++;
     const [x, y] = this.position();
-    this._set('x', this.main, X_SWITCH, x <= 0);
-    this._set('y', this.eboard, Y_SWITCH, y <= 0);
+    const [cx, cy] = this.faults.carriage ?? [0, 0];
+    this._set('x', this.main, X_SWITCH, x <= cx);
+    this._set('y', this.eboard, Y_SWITCH, y <= cy);
     if (this.probe) {
       // the pin pushed in by the bed's surface under it
       const [hx, hy, hz] = this.position();
-      const push = Math.max(0, bedSurface(hx + PIN_OFFSET[0], hy + PIN_OFFSET[1]) - hz);
+      const push = Math.max(0, this.sense.surface(hx, hy, bedSurface(hx + PIN_OFFSET[0], hy + PIN_OFFSET[1])) - hz);
       this.eboard.setFrequency(PROBE_REST_HZ + Math.min(PROBE_MAX_HZ, push * PROBE_HZ_PER_MM));
     }
     this.thermal?.update();
     this._toolChanger(x, y);
+    this.sense.update(this.main.parkTime() / 1e9, x, y, this.position()[2], this.heldTool());
     if (this.heater) this._checkCollisions(x, y);
     if (this.path) {
       const [, , z] = this.position();

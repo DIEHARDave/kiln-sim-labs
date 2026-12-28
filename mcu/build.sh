@@ -12,7 +12,7 @@
 # (mcu/check_dicts.py compares them).
 #
 # usage: [KILN=<Kiln OS checkout>] mcu/build.sh [board...]
-#   boards: main eboard heater (the Creator 5's) adxl (default: these),
+#   boards: main eboard heater level (the Creator 5's) adxl (default: these),
 #   ad5x-main ad5x-eboard ad5x-ifs (the AD5X's). adxl: the FLSun V400's
 #   accelerometer, a USB board (STM32F103) that is only an ADXL345: Kiln
 #   has no build of it, so its config and the dictionary of a native build
@@ -35,10 +35,10 @@ DICTS=$KILN/firmware/builds/creator5/$(git -C "$KLIPPER" describe --tags --alway
 [ -d "$DICTS" ] || { echo "no real build for $(basename "$DICTS") in $(dirname "$DICTS")" >&2; exit 1; }
 DEST=$HERE/../src/mcu/wasm
 BOARDS=("$@")
-[ ${#BOARDS[@]} -gt 0 ] || BOARDS=(main eboard heater adxl)
-declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard [adxl]=flsunv400-adxl
+[ ${#BOARDS[@]} -gt 0 ] || BOARDS=(main eboard heater level adxl)
+declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard [level]=creator5-levelboard [adxl]=flsunv400-adxl
     [ad5x-main]=ad5x-mainboard [ad5x-eboard]=ad5x-eboard [ad5x-ifs]=ad5x-ifs)
-declare -A DICT=([main]=mainboard-stageb [eboard]=eboard [heater]=heaterboard [adxl]=flsunv400-adxl)
+declare -A DICT=([main]=mainboard-stageb [eboard]=eboard [heater]=heaterboard [level]=levelboard [adxl]=flsunv400-adxl)
 # The AD5X's dictionaries: the ones Kiln keeps of what the printers run
 AD5X_DICTS=$KILN/klipper/mcu-dicts
 declare -A DICT_FILE=([ad5x-main]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/mainboard.dict
@@ -107,9 +107,10 @@ link_variant() {
     # shellcheck disable=SC2086
     emcc $CFLAGS -c "$W/native/compile_time_request.c" -o "$VW/ctr.o"
     local exports=_wasm_main,_wasm_grant,_wasm_now,_wasm_rx,_wasm_tx,_wasm_events,_wasm_events_lost,_wasm_set_input,_wasm_set_adc,_wasm_get_output,_malloc,_free
-    grep -q '^CONFIG_SIM_C5_MOTORS=y' "$W/.config" && exports+=,_wasm_motor_position,_wasm_motor_on,_wasm_motor_angle,_wasm_plant_model
+    grep -q '^CONFIG_SIM_C5_MOTORS=y' "$W/.config" && exports+=,_wasm_motor_position,_wasm_motor_on,_wasm_motor_angle,_wasm_plant_model,_wasm_shake_ripple,_wasm_shake_axis,_wasm_shake_read
     grep -q '^CONFIG_SIM_FREQCOUNT=y' "$W/.config" && exports+=,_wasm_set_freq
     grep -q '^CONFIG_SIM_ADXL345=y' "$W/.config" && exports+=,_wasm_set_accel
+    grep -q '^CONFIG_SIM_LIS2DW=y' "$W/.config" && exports+=,_wasm_lis_on,_wasm_lis_push
     # Asyncify: only the scheduler's path to irq_wait (the one place a board
     # waits for the host) and command_reset unwind; the timer code (the
     # motor control) needs no instrumentation
@@ -178,6 +179,8 @@ build_board() {
         python3 -c "import json,sys; v=json.load(open(sys.argv[1]))['config'].get('PWM_MAX'); v and print('CONFIG_SIM_PWM_MAX=%d' % v)" "$dict"
         # the accelerometer board: the chip on its SPI bus (sim_adxl345.c)
         [ "$b" = adxl ] && echo "CONFIG_SIM_ADXL345=y"
+        # the Creator 5's toolhead: its accelerometer (sim_lis2dw.c)
+        [ "$b" = eboard ] && echo "CONFIG_SIM_LIS2DW=y"
     } > "$W/.config"
     make -s -C "$W/tree" KCONFIG_CONFIG="$W/.config" OUT="$W/native/" olddefconfig >/dev/null
     # Klipper's build up to its command tables and dictionary (no link: the
@@ -215,7 +218,7 @@ for b in "${BOARDS[@]}"; do
     build_board "$b"
 done
 # the boards not rebuilt keep their lines
-for b in main main-foc eboard heater adxl ad5x-main ad5x-eboard ad5x-ifs; do
+for b in main main-foc eboard heater level adxl ad5x-main ad5x-eboard ad5x-ifs; do
     grep -q "^$b: " "$DEST/BUILD.txt.new" || grep "^$b: " "$DEST/BUILD.txt" >> "$DEST/BUILD.txt.new" 2>/dev/null || true
 done
 sort -o "$DEST/BUILD.txt" "$DEST/BUILD.txt.new"

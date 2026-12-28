@@ -276,13 +276,20 @@ class LockstepReactor(reactor.PollReactor):
             self._advance(target)
     def _spin_check(self, res):
         # Klippy's clock only moves when it pauses here; a loop that never
-        # pauses (a timer always due, an fd always ready) stops the printer.
+        # pauses (an fd always ready) stops the printer.
         # Say what keeps it busy, once per stall.
         now = self.monotonic()
         if now != getattr(self, '_spin_t', None):
             self._spin_t, self._spin_n = now, 0
             return
         self._spin_n += 1
+        if not res and not self._spin_n % 100:
+            # A timer that asks for this same instant again and again: its
+            # wait is under the clock's resolution (idle_timeout, a while
+            # after the last move). On a real host the passes themselves
+            # take time: 1 us
+            self._advance(now + 0.000001)
+            return
         if self._spin_n != 20000:
             return
         due = ["%s @%.6f" % (getattr(t.underlying_callback, '__qualname__',
@@ -580,6 +587,20 @@ def _no_resource():
         m.getrlimit = getrlimit
         sys.modules['resource'] = m
 
+class _NumpyOnDemand:
+    # numpy (3 MB) comes when a calibration imports it, not with the page
+    def find_spec(self, name, path=None, target=None):
+        if name != 'numpy' or getattr(self, 'busy', False):
+            return None
+        self.busy = True
+        import importlib.util
+        import pyodide_js
+        from pyodide.ffi import run_sync
+        logging.info('numpy: loading')
+        run_sync(pyodide_js.loadPackage('numpy'))
+        importlib.invalidate_caches()
+        return importlib.util.find_spec(name)
+
 def _inline_shaper():
     # Klipper's input shaper calculation runs in a child process, which
     # Pyodide has none of (multiprocessing.Pipe: "Not supported"): it runs in
@@ -639,6 +660,8 @@ def run(config_file, hostname=None):
     _no_resource()
     system = _config_extras(config_file)
     _inline_shaper()
+    if not any(isinstance(f, _NumpyOnDemand) for f in sys.meta_path):
+        sys.meta_path.append(_NumpyOnDemand())
     # add-ons laid on top (py/stage.sh: KILN_SIM_ADDONS): the simulator's
     # threads, clock and ports as they load (py/kiln_shims.py)
     import kiln_shims

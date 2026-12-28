@@ -205,6 +205,36 @@ export class WasmBoard {
     this.M._wasm_set_accel?.(x, y, z);
   }
 
+  /** Is the toolhead's LIS2DW sampling? (sim_lis2dw.c) */
+  lisOn() {
+    return !!this.M._wasm_lis_on?.();
+  }
+
+  /** Its next sample, in the chip's counts */
+  pushAccel(x, y, z) {
+    this.M._wasm_lis_push?.(x, y, z);
+  }
+
+  /** A motor's own ripple at one speed (sim_shake.c): [harmonic, direction, knot, Hz, cos, sin (mrad electrical)] */
+  setRipple(ch, [k, dir, i, hz, c, s]) {
+    this.M._wasm_shake_ripple?.(ch, k, dir, i, hz, c / 1000, s / 1000);
+  }
+
+  /** The head on its belts along an axis (0 X, 1 Y): resonance (Hz), damping ratio */
+  setShake(axis, hz, damping) {
+    this.M._wasm_shake_axis?.(axis, hz, damping);
+  }
+
+  /** What the head felt since the last call, a sample per control period: [ax, ay] in mm/s^2 */
+  takeShake() {
+    const M = this.M;
+    if (!M._wasm_shake_read) return [];
+    this.shakeBuf ??= M._malloc(512 * 8);
+    const n = M._wasm_shake_read(this.shakeBuf, 512);
+    const f = new Float32Array(M.HEAPU8.buffer, this.shakeBuf, n * 2);
+    return Array.from({ length: n }, (_, i) => [f[2 * i], f[2 * i + 1]]);
+  }
+
   /** Reset the board (its reset line pulled) */
   reset() {
     if (!this.resetting) this._reset();
