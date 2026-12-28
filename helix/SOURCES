@@ -1,6 +1,6 @@
 # What helix/build.sh builds from (all public)
 HELIX_REPO=https://github.com/prestonbrown/helixscreen.git
-HELIX_COMMIT=fef016b2fd3e6565603843a1c504ea0666442aea
-HELIX_VERSION=v1.2.0-alpha.12          # Kiln OS's HELIXSCREEN_VERSION
+HELIX_COMMIT=8d81c725831507aa4f5c40be29a9a5343d570d82
+HELIX_VERSION=v1.2.0-beta.1            # Kiln OS's HELIXSCREEN_VERSION
 KILN_REPO=https://github.com/jolting/kiln-os.git
-KILN_REV=e6459743                      # creator5-next (PR #125): its helixscreen patches
+KILN_REV=9753874b                      # creator5-next (PR #125): its helixscreen patches
