@@ -44,6 +44,7 @@ but it will happen). A test name is `file: part`.
 | The bowl's sensor hasn't settled after a firm touch | sim | The next touch waits up to 8 s | calibrate: guided | |
 | Loose belts | printer | The input shaper finds a clearly lower frequency | calibrate: belts | `belts` |
 | The ripple calibration refuses the motors as shipped | sim | It runs, below the speed the loop closes at | calibrate: ripple | |
+| Something disturbs the ripple calibration | expected | It says how much ripple went and offers to measure again; a correction that measured worse isn't kept | none yet | |
 
 ## Creator 5: filament
 
@@ -71,8 +72,10 @@ but it will happen). A test name is `file: part`.
 | The power goes off in a print | printer | The print can go on, without homing into the part | none yet | |
 | A timer shorter than the simulator's clock can resolve | sim | The printer's time goes on (simulator only) | none yet | |
 
-## Open
+## Settled
 
-- **The ripple calibration in the simulator** ends with one motor badly corrected in about one run
-  of ten. The cause isn't known, nor whether a printer can do it. Kiln doesn't compare the result
-  with the start before offering to save it.
+- **The ripple calibration went wrong in one simulator run of ten** (2026-12-28): the simulator, not
+  Kiln. A board can be a 2 ms step ahead of klippy's time, so Klipper lined the boards' clocks up
+  wrongly by up to that, differently each time, and the accelerometer's waves came out turned. The
+  boards' clock answers now carry their own time; 40 runs of 40 are fine since.
+- **A stuck heater switch** stays with Klipper's own limit (`max_temp`).

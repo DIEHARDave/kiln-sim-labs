@@ -119,13 +119,13 @@ if (wants('belts')) {
   check(f.every((v) => v < 48), `loose belts: ${f.join(', ')} Hz`);
 }
 if (wants('ripple')) {
-  // One run in about ten still ends with one motor badly corrected, cause
-  // not known (docs/failure-modes.md, "Open")
   const { g } = await printer();
   await g('G28');
-  const total = async () => (await g('MOTOR_RIPPLE_MEASURE SPEEDS=30,60')).join('\n').match(/above the noise: h1 (\d+).*?h2-h8 (\d+)/g).map((l) => l.match(/\d+/g).map(Number)).map((v) => v[1] + v.at(-1));
-  const before = await total(), r = await g('MOTOR_RIPPLE_CALIBRATE SPEEDS=15,30,60'), after = await total();
+  const total = async () => (await g('MOTOR_RIPPLE_MEASURE SPEEDS=30,60,90')).join('\n').match(/above the noise: h1 (\d+).*?h2-h8 (\d+)/g).map((l) => l.match(/\d+/g).map(Number)).map((v) => v[1] + v.at(-1));
+  const before = await total(), r = await g('MOTOR_RIPPLE_CALIBRATE'), after = await total();
   check(!errors(r).length, `the ripple calibration runs (${errors(r).join(' ') || 'no error'})`);
+  const told = r.filter((l) => /ripple \d+ nm -> /.test(l)).map((l) => +/(\d+) % less/.exec(l)?.[1]);
+  check(told.length === 2 && told.every((v) => v > 60), `it says how much went: ${told.join(', ')} %`);
   check(after.every((v, i) => v < before[i] / 4), `the ripple above the noise, nm: X ${before[0]} -> ${after[0]}, Y ${before[1]} -> ${after[1]}`);
 }
 process.exit(fails ? 1 : 0);

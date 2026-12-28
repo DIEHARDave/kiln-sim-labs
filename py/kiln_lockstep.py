@@ -396,6 +396,15 @@ def kiln_pump(self):
         params = self.msgparser.parse(response.msg[0:count])
         params['#sent_time'] = response.sent_time
         params['#receive_time'] = response.receive_time
+        if params['#name'] == 'clock':
+            # A board may be a step (2 ms) ahead of klippy's time: when it
+            # read its clock is known, so the boards' clocks agree as a
+            # printer's do. Off by milliseconds, a wave measured on one
+            # board against a motor on another came out turned
+            # differently every time
+            t = js.kilnHost.boardTime(self.serial_dev.port)
+            if t is not None:
+                params['#sent_time'] = params['#receive_time'] = t
         hdl = (params['#name'], params.get('oid'))
         try:
             with self.lock:
