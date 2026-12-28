@@ -12,6 +12,7 @@ import path from 'node:path';
 import { loadPyodide } from 'pyodide';
 import { WasmBoard } from '../../src/emu/wasmboard.js';
 import { setupKlippyHost } from '../../src/emu/klippyhost.js';
+import { NOZZLE_FILE, nozzleConfig } from '../../src/emu/nozzle.js';
 import { AD5XWorld } from '../../src/emu/ad5xklipper.js';
 
 const SIM = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
@@ -24,10 +25,11 @@ const W = path.join(SIM, 'src/mcu/wasm');
  * @param {(s: string) => void} [o.log]
  * @param {(s: string) => void} [o.onResponse]
  * @param {Record<string, string>} [o.files]  files to put in place before the start (path: text)
+ * @param {number} [o.nozzle]  the nozzle size saved on the printer, mm (default: none, the config's 0.4)
  * @param {object} [o.world]  options for AD5XWorld
  */
 export async function startPrinter({ zip = path.join(SIM, 'src/kiln/klippy-ad5x.zip'), log = () => {},
-                                     onResponse = () => {}, files = {}, world: opts = {} } = {}) {
+                                     onResponse = () => {}, files = {}, nozzle, world: opts = {} } = {}) {
   const board = async (name) => WasmBoard.create({
     name,
     factory: (await import(path.join(W, `${name}.mjs`))).default,
@@ -39,6 +41,7 @@ export async function startPrinter({ zip = path.join(SIM, 'src/kiln/klippy-ad5x.
   const py = await loadPyodide({ stdout: (s) => !s.startsWith('Stats') && log(`[klippy] ${s}`), stderr: (s) => log(`[klippy!] ${s}`) });
   await py.loadPackage(['cffi', 'jinja2']);
   py.unpackArchive(new Uint8Array(fs.readFileSync(zip)), 'zip', { extractDir: '/' });
+  if (nozzle) py.FS.writeFile(NOZZLE_FILE, nozzleConfig(nozzle));
   for (const [p, text] of Object.entries(files)) py.FS.writeFile(p, text);
   const world = new AD5XWorld({ main, eboard, ifs, ...opts });
 

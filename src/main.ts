@@ -21,6 +21,7 @@ import { EmulatedM1d } from './emu/m1dfollow';
 import { m1dCard } from './m1dcard';
 import { startSession, type Session } from './emu/session';
 import { klipperSupported, startKlipperSession, type KlipperSession } from './emu/klippersession';
+import { NOZZLE_SIZES, nozzleSize } from './emu/nozzle.js';
 import type { KlipperPrinter } from './emu/device';
 import { helixSupported } from './helix/helixscreen';
 import { ensureIsolated, isolationReloadPending } from './coi';
@@ -508,6 +509,26 @@ const kilnBuild: KilnBuild = (() => {
   const has = BUILDS_OF[profile.id] ?? ['release'];
   return want && has.includes(want) ? want : DEFAULT_BUILD[profile.id] ?? has[0];
 })();
+// ?nozzle=: the size saved on the printer. Kiln OS keeps one size, for one
+// extruder (not the Creator 5's four tools)
+const hasNozzle = klipperEngine && profile.id === 'ad5x';
+if (hasNozzle) {
+  const pick = document.getElementById('nozzle-pick') as HTMLSelectElement;
+  const size = String(nozzleSize(params.get('nozzle')) ?? 0.4);
+  for (const v of NOZZLE_SIZES) pick.add(new Option(`Nozzle ${v} mm`, String(v)));
+  pick.value = size;
+  pick.hidden = false;
+  pick.addEventListener('change', () => {
+    const state = String((klippy as KlippyTransport).statusOf('print_stats')?.state ?? '');
+    if ((state === 'printing' || state === 'paused')
+        && !confirm('A print is running. Changing the nozzle restarts the printer and ends it. Change it?')) {
+      pick.value = size;
+      return;
+    }
+    if (pick.value === '0.4') params.delete('nozzle'); else params.set('nozzle', pick.value);
+    location.search = params.toString();
+  });
+}
 {
   if (onServer) settingRow('Speed', document.createElement('span'), 'Set where it runs, on the server (m1drun.sh: PACE)');
   else settingRow('Speed', segment(SPEEDS.map((v) => [String(v), `${v}×`] as const),
@@ -1131,6 +1152,7 @@ if (klipperEngine && emu && klippy && !reloading && !powerOff) {
       disk,
       motors: motorsMode,
       plantModel: params.get('plant') === 'model',
+      nozzle: hasNozzle ? nozzleSize(params.get('nozzle')) : null,
       // (the stage stays up until klippy's first status: its start-up, the
       // boards parked meanwhile, isn't the printer's speed)
       onStage: (s) => { if (s) { emuStage = s; klippy.console(s, 'response'); } },
