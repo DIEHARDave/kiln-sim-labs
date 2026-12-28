@@ -317,8 +317,8 @@ r = await gcode('T0');
 await gcode('M400');
 const sw = p.world.switches;
 r = await gcode('M114');
-check(sw.grip0 && !sw.dock0 && r.some((s) => s.includes('Z:7.000')),
-  `T0 picked up (gripped, out of its dock; Z 7.000 with its 3 mm drop): ${r[0]}`);
+check(sw.grip0 && !sw.dock0 && r.some((s) => s.includes('Z:7.134')),
+  `T0 picked up (gripped, out of its dock; Z 7.134 with its 2.866 mm drop, kiln_c5_user.py): ${r[0]}`);
 
 // The purge spot, 5 mm clear of the docked T3's lever, then out along -X;
 // nearer T3 (Y 250) is Kiln's dock area, refused
