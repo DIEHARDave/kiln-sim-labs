@@ -153,14 +153,15 @@ function writeFeatures() {
   pyFS.writeFile('/run/kiln/device-features.json',
     JSON.stringify({ camera: cameraOn, 'motion.accelerometer': accelOn }) + '\n');
 }
-// G-code files for klippy's virtual_sdcard (py/config: path /gcodes)
+// G-code files for klippy's virtual_sdcard: one folder with two names, /gcodes
+// (py/config) and the printer's own (Kiln OS's configs)
+const GCODES = '/home/klipper/printer_data/gcodes';
 let pyFS: Parameters<typeof readDisk>[0] | null = null;
 const pendingFiles: { name: string; text: string }[] = [];
 function writeFile(name: string, text: string) {
   if (moonraker) upload(name, text);
   if (!pyFS) return pendingFiles.push({ name, text });
-  pyFS.mkdirTree('/gcodes');
-  pyFS.writeFile('/gcodes/' + name, text);
+  pyFS.writeFile(`${GCODES}/${name}`, text);
 }
 
 async function start(m: Extract<ToWorker, { kind: 'start' }>) {
@@ -193,7 +194,8 @@ async function start(m: Extract<ToWorker, { kind: 'start' }>) {
   const py = await loadPyodide({ indexURL: pyodideUrl, stdout: log, stderr: log });
   await py.loadPackage(['cffi', 'jinja2', ...(m.packages ?? [])]);
   pyFS = py.FS;
-  py.FS.mkdirTree('/gcodes');
+  py.FS.mkdirTree(GCODES);
+  py.FS.symlink(GCODES, '/gcodes');
   py.unpackArchive(await (await fetch(new URL(`/klippy/${m.bundle ?? 'klippy.zip'}`, m.origin))).arrayBuffer(), 'zip', { extractDir: '/' });
   // back on after a power cut: the disk as the plug left it
   if (m.disk) writeDisk(py.FS, m.disk);
