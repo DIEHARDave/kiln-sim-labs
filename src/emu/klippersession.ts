@@ -7,7 +7,7 @@
 
 import type { FromKlipper, ToKlipper } from './klipper.worker';
 import type { KlipperPrinter } from './device.ts';
-import type { HandAction } from './klipperprinters.ts';
+import type { HandAction, Spool } from './klipperprinters.ts';
 import type { Status } from '../sim/moonraker';
 import type { DiskFiles } from './disk';
 
@@ -39,7 +39,7 @@ export interface KlipperSession {
   /** The build plate on the bed or taken off (the Creator 5) */
   setPlate(on: boolean): void;
   /** Hands on a toolhead (the Creator 5) */
-  hand(what: HandAction, tool: number): void;
+  hand(what: HandAction, tool: number, spool?: Spool): void;
   /** Charge klippy's work to the printer's clock as on this host ('t1', 'v400'), or not */
   setHost(host: string | null): void;
   /** Pull the plug: the disk as it is (the session is dead after) */
@@ -93,7 +93,7 @@ export function startKlipperSession(o: KlipperSessionOptions): KlipperSession {
     setSpeed: (speed) => send({ kind: 'speed', speed }),
     setPaused: (paused) => send({ kind: 'pause', paused }),
     setPlate: (on) => send({ kind: 'plate', on }),
-    hand: (what, tool) => send({ kind: 'hand', what, tool }),
+    hand: (what, tool, spool) => send({ kind: 'hand', what, tool, spool }),
     setHost: (host) => send({ kind: 'host', host }),
     powerOff: () => new Promise((resolve) => {
       onDisk = (files) => { worker.terminate(); resolve(files); };

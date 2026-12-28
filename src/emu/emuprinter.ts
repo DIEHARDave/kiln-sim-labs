@@ -27,7 +27,7 @@ const E_STEPS_PER_MM = 1 / E_MM_PER_STEP;
 // a line is laid when the filament has advanced and the head moved this far
 const LAY_MIN_E_MM = 0.002, LAY_MIN_XY_MM = 0.25;
 // what the 3D view reads of a deposit: when it ends, where it goes
-type EmuDeposit = { from: Vec3; to: Vec3; tool?: number; move: { printTime: number; endTime: number; positionAt: () => { pos: Vec4 } } };
+type EmuDeposit = { from: Vec3; to: Vec3; tool?: number; color?: number; move: { printTime: number; endTime: number; positionAt: () => { pos: Vec4 } } };
 
 /**
  * The status with `extruder` as the tool on the carriage's (the toolhead's
@@ -65,6 +65,8 @@ export class EmulatedPrinter {
   spoolColors: (number | null)[] | null = null;
   /** the filament's way (the AD5X), null: no such thing */
   filaments: Filaments | null = null;
+  /** the path's points carry the plastic's color, not a slot (the Creator 5) */
+  pathColors = false;
   // motor angles (rad), as the emulated motors report them
   angles = [0, 0, 0];
   private origin: Vec4;
@@ -116,12 +118,12 @@ export class EmulatedPrinter {
     this.track();
   }
 
-  /** The toolhead board's event records: the extruder's steps */
+  /** The toolhead board's event records: the extruder's steps, one on each edge */
   ingestEboard(events: number[][]): void {
     for (const [, type, unit, index, value] of events) {
       if (type !== EV_GPIO_LEVEL || unit !== E_STEP.port) continue;
       if (index === E_DIR.pin) this.eDir = value ? 1 : -1;
-      else if (index === E_STEP.pin && value) this.filament += this.eDir / E_STEPS_PER_MM;
+      else if (index === E_STEP.pin) this.filament += this.eDir / E_STEPS_PER_MM;
     }
     if (!this.fromPath) this.lay();
   }
@@ -139,7 +141,7 @@ export class EmulatedPrinter {
     }
     for (const [t, x, y, z, e, spool] of points) {
       if (t > this.time) this.time = t;
-      this.lay([x, y, z, 0], e, this.filaments ? spool : undefined);
+      this.lay([x, y, z, 0], e, this.filaments || this.pathColors ? spool : undefined);
     }
   }
 
@@ -159,7 +161,8 @@ export class EmulatedPrinter {
       this.deposits.push({
         from: [this.layFrom[0], this.layFrom[1], this.layFrom[2]],
         to: [to[0], to[1], to[2]],
-        tool: spool,
+        tool: this.pathColors ? undefined : spool,
+        color: this.pathColors ? spool : undefined,
         move: { printTime: t, endTime: t, positionAt: () => ({ pos: to }) },
       });
     }

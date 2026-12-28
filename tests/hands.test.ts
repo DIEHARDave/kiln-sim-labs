@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The panel for a toolhead in somebody's hand (src/view/hands.ts)
 import { describe, expect, it } from 'vitest';
-import { offer } from '../src/view/hands';
+import { filamentOffer, offer } from '../src/view/hands';
+import { C5Filament } from '../src/emu/c5filament.js';
 
-const s = { inHand: [], nozzleOut: [], dirty: [0, 0, 0, 0], temps: [25, 25, 25, 25], note: '' };
-const can = (o: ReturnType<typeof offer>) => o.actions.map(([a]) => a);
+const s = { inHand: [], nozzleOut: [], dirty: [0, 0, 0, 0], temps: [25, 25, 25, 25], note: '', filaments: [] };
+const can = (o: { text: string; actions: [string, string][] }) => o.actions.map(([a]) => a);
 
 describe('hands on a toolhead', () => {
   it('in its dock: it can be taken off', () => {
@@ -18,5 +19,22 @@ describe('hands on a toolhead', () => {
     expect(offer(h, 1, -1).text).toBe('T1 is in your hand, nozzle 220 °C. Plastic sticks to the nozzle.');
     expect(can(offer({ ...h, dirty: [0, 0, 0, 0] }, 1, -1))).toEqual(['out', 'back']);
     expect(can(offer({ ...h, nozzleOut: [1] }, 1, -1))).toEqual(['in', 'back']);
+  });
+});
+
+describe("a toolhead's filament", () => {
+  it('cut, pulled out, a new one pushed in, purged', () => {
+    const f = new C5Filament({ color: 0xff0000, type: 'PLA' });
+    const o = () => filamentOffer({ ...s, filaments: [f.state()] }, 0);
+    expect(o().text).toBe('PLA filament.');
+    expect(can(o())).toEqual(['cut', 'pull']);
+    f.hand('cut', 25);
+    expect(can(o())).toEqual(['pull']);
+    f.hand('pull', 25);
+    expect(can(o())).toEqual(['feed']);
+    f.hand('feed', 25, { color: 0x0000ff, type: 'PETG' });
+    expect(o().text).toBe('PETG filament. The nozzle still holds 100 % old plastic: purge it.');
+    f.extrude(100, 230);
+    expect(o().text).toBe('PETG filament.');
   });
 });

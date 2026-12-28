@@ -11,7 +11,7 @@
 
 import { WasmBoard } from './wasmboard.js';
 import { setupKlippyHost } from './klippyhost.js';
-import { KLIPPER_PRINTERS, type Filaments, type HandAction, type Hands } from './klipperprinters';
+import { KLIPPER_PRINTERS, type Filaments, type HandAction, type Hands, type Spool } from './klipperprinters';
 import { DEVICES, type KlipperPrinter } from './device.ts';
 import { MoonShim } from './moonshim';
 import { MoonStore, type StoreFS } from './moonstore.ts';
@@ -27,7 +27,7 @@ export type ToKlipper =
   // the build plate on the bed or taken off, by hand
   | { kind: 'plate'; on: boolean }
   // hands on a toolhead (klipperprinters.ts HandAction)
-  | { kind: 'hand'; what: HandAction; tool: number }
+  | { kind: 'hand'; what: HandAction; tool: number; spool?: Spool }
   // the printer host klippy's work is charged as (null: none)
   | { kind: 'host'; host: string | null }
   // the plug pulled: the disk as it is, and nothing more runs
@@ -69,7 +69,7 @@ const post = (m: FromKlipper) => (self as unknown as Worker).postMessage(m);
 let host: { gcode(l: string): void; run(c: string): Promise<unknown>; api(m: unknown): void; setChargeHost(h: string | null): void } | null = null;
 const pending: string[] = [];
 let plate = true, setPlate: ((on: boolean) => void) | null = null;
-let hand: ((what: HandAction, tool: number) => void) | null = null;
+let hand: ((what: HandAction, tool: number, spool?: Spool) => void) | null = null;
 let recentMotion: ((seconds: number) => number[][]) | null = null;
 let speed = 1; // printer seconds per wall second, at most
 let paused = false; // the simulation held: klippy waits, so the boards do
@@ -293,7 +293,7 @@ self.onmessage = (e: MessageEvent<ToKlipper>) => {
     plate = m.on;
     setPlate?.(plate);
   } else if (m.kind === 'hand') {
-    hand?.(m.what, m.tool);
+    hand?.(m.what, m.tool, m.spool);
   } else if (m.kind === 'host') {
     chargeHost = m.host;
     host?.setChargeHost(chargeHost);

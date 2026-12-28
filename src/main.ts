@@ -242,7 +242,7 @@ if (klipperEngine && profile.id === 'creator5pro') {
   void import('./view/hands.ts').then(({ HandsPanel }) => {
     hands = new HandsPanel({
       view: document.getElementById('view') as HTMLCanvasElement, camera: scene.camera,
-      tools: () => scene.toolheads(), act: (what, tool) => ksession?.hand(what, tool),
+      tools: () => scene.toolheads(), act: (what, tool, spool) => ksession?.hand(what, tool, spool),
     });
   });
 }
@@ -1179,7 +1179,7 @@ if (klipperEngine && emu && klippy && !reloading && !powerOff) {
         emu.setWorld(w.time, w.position);
         emu.ingestEboard(w.events);
         emu.activeTool = w.tool;
-        if (w.hands) { scene.setHands(w.hands); hands?.update(w.hands, w.tool); }
+        if (w.hands) { emu.pathColors = true; scene.setHands(w.hands); hands?.update(w.hands, w.tool); }
         for (const l of w.log) klippy.console(`world: ${l}`, 'response');
       },
     });

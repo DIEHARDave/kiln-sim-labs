@@ -25,6 +25,7 @@ export interface Deposit {
   move: Move;
   // the tool that laid it, on a tool changer (profile.toolChanger)
   tool?: number;
+  color?: number; // the plastic's own, where the printer knows it
 }
 
 export interface ConsoleLine {

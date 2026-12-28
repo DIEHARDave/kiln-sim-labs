@@ -50,12 +50,17 @@ export interface World {
   /** the build plate on or off the bed (the Creator 5's bowl is under it) */
   setPlate?(on: boolean): void;
   /** somebody's hands on a toolhead (the Creator 5's docks: world.js hand()) */
-  hand?(what: HandAction, tool: number): void;
+  hand?(what: HandAction, tool: number, spool?: Spool): void;
   hands?(): Hands;
 }
 /** What a hand does with a toolhead */
-export type HandAction = 'take' | 'back' | 'wipe' | 'out' | 'in';
-export interface Hands { inHand: number[]; nozzleOut: number[]; dirty: number[]; temps: number[]; note: string }
+export type HandAction = 'take' | 'back' | 'wipe' | 'out' | 'in' | 'cut' | 'pull' | 'feed';
+export interface Spool { color: number; type: string }
+export interface Hands {
+  inHand: number[]; nozzleOut: number[]; dirty: number[]; temps: number[]; note: string;
+  /** each toolhead's filament (c5filament.js state()) */
+  filaments: { strand: boolean; cut: boolean; spool: Spool | null; melt: number; type: string; old: number }[];
+}
 
 export interface KlipperPrinterSetup {
   zip: string;
@@ -85,7 +90,7 @@ const creator5pro: KlipperPrinterSetup = {
         recentMotion: (s) => w.recentMotion(s), log: w.log,
         angles: () => main.motorAngles(), events: () => w.takeEboardEvents(), tool: () => w.heldTool(),
         setPlate: (on) => w.setPlate(on),
-        hand: (what, tool) => { w.hand(what, tool); }, hands: () => w.hands(),
+        hand: (what, tool, spool) => { w.hand(what, tool, spool); }, hands: () => w.hands(),
       },
     };
   },

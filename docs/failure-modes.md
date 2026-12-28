@@ -51,6 +51,7 @@ but it will happen). A test name is `file: part`.
 
 | What breaks | Seen | What should happen | Test | Fault |
 |---|---|---|---|---|
+| A filament change by hand: cut, pulled out, the new one pushed in | printer | The switch notices; Load purges until the old color is gone | faults: filament-change | |
 | A clog or a tangle: the motor turns, the strand doesn't | printer | The print pauses within about 50 mm and says which tool | faults: filament-stuck | `stuck` |
 | The spool runs out | expected | It prints what is left in the tube, then pauses | faults: filament-runout | `runout` |
 | A partly clogged nozzle: thin lines that roll up into blobs, looking like too much plastic | printer | Nothing notices it today | none yet | |
