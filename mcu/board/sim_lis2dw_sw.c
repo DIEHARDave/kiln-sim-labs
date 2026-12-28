@@ -6,7 +6,7 @@
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
-#include "sim_lis2dw.h"
+#include "sim_lis2dw_sw.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>

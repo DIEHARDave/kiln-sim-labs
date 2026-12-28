@@ -20,8 +20,8 @@
 #if CONFIG_SIM_LDC1612
 #include "sim_ldc1612.h" // ldc1612_i2c_read
 #endif
-#if CONFIG_SIM_LIS2DW
-#include "sim_lis2dw.h" // lis2dw_out
+#if CONFIG_SIM_LIS2DW_SW
+#include "sim_lis2dw_sw.h" // lis2dw_out
 #endif
 
 #ifdef __EMSCRIPTEN__
@@ -142,7 +142,7 @@ gpio_out_write(struct gpio_out g, uint8_t val)
         return;
     }
 #endif
-#if CONFIG_SIM_LIS2DW
+#if CONFIG_SIM_LIS2DW_SW
     if (lis2dw_out(g.pin, val)) {
         out_level[g.pin] = val;
         return;
@@ -186,7 +186,7 @@ void gpio_in_reset(struct gpio_in g, int8_t pull_up) { pull[g.pin] = pull_up > 0
 uint8_t
 gpio_in_read(struct gpio_in g)
 {
-#if CONFIG_SIM_LIS2DW
+#if CONFIG_SIM_LIS2DW_SW
     int v = lis2dw_in(g.pin);
     if (v >= 0)
         return v;

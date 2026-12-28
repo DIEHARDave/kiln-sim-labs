@@ -211,7 +211,7 @@ export class WasmBoard {
     this._chip('coil', (M) => M._wasm_set_freq(hz));
   }
 
-  /** The board has a LIS2DW (sim_lis2dw.c) */
+  /** The board has a LIS2DW on SPI by hand (sim_lis2dw_sw.c) */
   addAccelerometer() {
     this._chip('lis2dw', (M) => M._wasm_lis2dw(1));
   }

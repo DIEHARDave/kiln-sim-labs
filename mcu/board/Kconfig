@@ -57,8 +57,8 @@ config SIM_LDC1612
     bool "An LDC1612 on the I2C bus (the Sovol M1D's bed probe)"
     depends on SIM_SPI_I2C
 
-config SIM_LIS2DW
-    bool "A LIS2DW on PB12 to PB15 (the Sovol M1D's toolheads)"
+config SIM_LIS2DW_SW
+    bool "A LIS2DW on PB12 to PB15, SPI by hand (the Sovol M1D's toolheads)"
 
 config SIM_TACHO
     bool "Input pins that swing at a rate the host sets (fans' tachometers)"
