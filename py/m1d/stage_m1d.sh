@@ -17,9 +17,10 @@
 #    file, if it isn't there yet
 #
 # usage: py/m1d/stage_m1d.sh BACKUP [WORK]    (after py/stage.sh)
-#   BACKUP: the printer's root file system as a .tar.gz, e.g. from
-#           ssh sovol@PRINTER sudo tar cz -C / --one-file-system . > m1d.tar.gz
-#           or a folder it is unpacked in
+#   BACKUP: the printer's files as a .tar.gz, from
+#           py/m1d/save_m1d.sh sovol@PRINTER
+#           (a backup of its whole disk does too: only the same files are
+#           taken out of it), or a folder it is unpacked in
 #   WORK:   where it is unpacked and built (default build/m1d)
 # Needs arm-none-eabi-gcc (the real builds' dictionaries: the boards' pins
 # and constants) and docker (Emscripten).
@@ -39,7 +40,7 @@ if [ ! -d "$W/root" ]; then
     mkdir "$W/root.new"
     WANT=(home/sovol/klipper home/sovol/printer_data/config home/sovol/mainsail-config
           home/sovol/moonraker-timelapse/klipper_macro home/sovol/patch/.temperature_probe
-          usr/local/etc)
+          usr/local/etc/user_config.ini)
     if [ -d "$BACKUP" ]; then
         (cd "$BACKUP" && for p in "${WANT[@]}"; do [ ! -e "$p" ] || tar c "$p"; done) | tar xi -C "$W/root.new"
     else
@@ -55,6 +56,13 @@ if [ ! -d "$W/root" ]; then
     mv "$W/root.new" "$W/root"
 fi
 H=$W/root/home/sovol
+# (the save has no history; mcu/build.sh takes the tree's files from git)
+if [ ! -e "$H/klipper/.git" ]; then
+    git -C "$H/klipper" init -q
+    git -C "$H/klipper" add -Af
+    git -C "$H/klipper" -c user.name=kiln-sim -c user.email=kiln-sim@localhost -c commit.gpgsign=false \
+        commit -q -m "Klipper as saved from the printer"
+fi
 ln -sfn root/home/sovol/klipper "$W/klipper"
 
 # The real builds, for their config and dictionary: as Sovol builds them (1
@@ -95,7 +103,9 @@ if [ -f "$H/patch/.temperature_probe" ]; then
     mkdir -p "$T/home/sovol/patch"
     cp "$H/patch/.temperature_probe" "$T/home/sovol/patch/"
 fi
-cp "$W/root/usr/local/etc/"*.ini "$T/usr/local/etc/" 2>/dev/null || true
+# (what its klippy reads there, user_config.py; the other .ini files have the
+# owner's account)
+cp "$W/root/usr/local/etc/user_config.ini" "$T/usr/local/etc/" 2>/dev/null || true
 C=$T/home/sovol/printer_data/config
 for f in "$H"/printer_data/config/*.cfg; do
     n=${f##*/}

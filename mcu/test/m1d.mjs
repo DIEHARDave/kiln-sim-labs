@@ -33,6 +33,8 @@ if (!p.look("printer.lookup_object('configfile').get_status(0)['config']['probe_
   await run('G28');
 }
 near(p.world.gap(), 10, 0.6, 'the nozzle over the bed after homing');
+// (newer firmware stops its camera's print monitor after every start and print)
+if (p.look("printer.lookup_object('gcode_macro _SPAGHETTI_MONITOR_DISABLE', None) is not None")) await run('_SPAGHETTI_MONITOR_DISABLE');
 await run('QUAD_GANTRY_LEVEL');
 const { z, z1, z2, z3 } = p.world.pos;
 near(Math.max(z, z1, z2, z3) - Math.min(z, z1, z2, z3), 0, 0.15, 'the gantry');

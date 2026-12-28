@@ -2,6 +2,7 @@
 import { defineConfig, configDefaults } from 'vitest/config';
 import { resolve } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
+import { publicFiles } from './vite.public.js';
 import { pyodideDev } from './vite.pyodide';
 import { sleigh } from './vite.sleigh';
 import { simVersion } from './vite.version';
@@ -64,7 +65,7 @@ const server = {
 export default defineConfig({
   define: simVersion(),
   // Pyodide for the Klipper engine without a staged public/pyodide/
-  plugins: [pyodideDev(), sleigh()],
+  plugins: [publicFiles(), pyodideDev(), sleigh()],
   server: { headers: isolation, proxy: server, allowedHosts },
   preview: { headers: isolation, allowedHosts },
   // the workers import modules (the boards, Pyodide) at run time

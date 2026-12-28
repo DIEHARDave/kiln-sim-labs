@@ -13,3 +13,6 @@ public/helix/
 # the Christmas game's build is kept (sleigh/README.md)
 !sleigh/dist/
 public/m1d/
+# a printer's files (py/m1d/save_m1d.sh)
+*.tar.gz
+*.tar.gz.part

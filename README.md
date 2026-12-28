@@ -542,16 +542,19 @@ there (home X in the page, or `SET_KINEMATIC_POSITION`).
 The M1D (`?printer=m1d`) runs in the tab like the Creator 5 and the AD5X:
 Klipper's own MCU code in WebAssembly, klippy in Pyodide, in lockstep. It
 isn't on Kiln OS: both are Sovol's fork, with Sovol's config, and neither is
-in this repository or on kilnos.org. They come from a backup of your own
-printer and stay on your computer (`public/m1d/`, git-ignored):
+in this repository or on kilnos.org. They come from your own printer and
+stay on your computer (`public/m1d/`, git-ignored, and left out of
+`npm run build`):
 
-    ssh sovol@PRINTER sudo tar cz -C / --one-file-system . > m1d.tar.gz
+    py/m1d/save_m1d.sh sovol@PRINTER
     py/stage.sh && py/m1d/stage_m1d.sh m1d.tar.gz
 
-`py/m1d/stage_m1d.sh` takes `~/klipper` and the printer's config out of it,
-builds the boards (docker with Emscripten; `arm-none-eabi-gcc` for the real
-builds' dictionaries) and packs klippy. Add-ons put on the printer since are
-left out. Without the files the page says what is missing.
+`py/m1d/save_m1d.sh` copies only what is needed, into `m1d.tar.gz`:
+`~/klipper`, the config's `.cfg` files and the screen's filament settings, no
+passwords or account. `py/m1d/stage_m1d.sh` builds the boards from them (docker
+with Emscripten; `arm-none-eabi-gcc` for the real builds' dictionaries) and
+packs klippy. Add-ons put on the printer since are left out. Without the
+files the page says what is missing.
 
 Its seven boards are three builds: the USB-to-CAN bridge and the motion
 board (STM32F407) and five STM32F103s, two of them the toolheads. They sit
