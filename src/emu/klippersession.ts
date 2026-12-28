@@ -16,6 +16,7 @@ export interface KlipperSessionOptions {
   speed: number;               // printer seconds per wall second, at most (as fast as it goes when it can't)
   motors?: 'demo' | 'foc';     // the main board: ideal motors (default) or SimpleFOC and stage C on a motor plant
   plantModel?: boolean;        // foc: the plant as Kiln's own model instead of the fast one
+  nozzle?: number | null;      // the nozzle size it starts with, mm (nozzle.js); null: its config's
   disk?: DiskFiles;            // back on after a power cut: the disk as the plug left it (disk.ts)
   onStage?: (s: string) => void;
   onKlippyLoad?: (here: number, host: number) => void; // klippy's load (klippyhost.js)
@@ -82,7 +83,7 @@ export function startKlipperSession(o: KlipperSessionOptions): KlipperSession {
     else if (m.kind === 'load') o.onKlippyLoad?.(m.here, m.host);
   };
   worker.onerror = (e) => o.onExit?.(`could not start: ${e.message}`);
-  send({ kind: 'start', printer: o.printer, pyodide: o.pyodide, speed: o.speed, motors: o.motors ?? 'demo', plantModel: !!o.plantModel, disk: o.disk });
+  send({ kind: 'start', printer: o.printer, pyodide: o.pyodide, speed: o.speed, motors: o.motors ?? 'demo', plantModel: !!o.plantModel, nozzle: o.nozzle, disk: o.disk });
   session = {
     gcode: (line) => send({ kind: 'gcode', line }),
     addFile: (name, text) => send({ kind: 'file', name, text }),

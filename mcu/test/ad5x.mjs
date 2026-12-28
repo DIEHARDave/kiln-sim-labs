@@ -5,6 +5,7 @@
 // Copyright (C) 2026  Hunter Laux
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { startPrinter } from './ad5xprinter.mjs';
 
 const p = await startPrinter();
@@ -17,6 +18,7 @@ async function run(line) {
   return out;
 }
 
+assert.equal(p.look("printer.lookup_object('toolhead').get_extruder().nozzle_diameter"), 0.4, 'the nozzle, none asked for');
 await run('G28');
 near(p.world.position()[0], 220, 0.5, 'X after homing');
 near(p.world.position()[1], 220, 0.5, 'Y after homing');
@@ -36,5 +38,7 @@ for (const slot of [1, 3]) {
 await run('IFS_UNLOAD');
 assert.equal(f.inHead(), null, 'nothing in the toolhead');
 assert.deepEqual(p.world.collisions, [], 'no collisions');
+const other = spawnSync(process.execPath, [...process.execArgv, new URL('ad5x-nozzle.mjs', import.meta.url).pathname], { stdio: 'inherit' });
+assert.equal(other.status, 0, 'with another nozzle (ad5x-nozzle.mjs)');
 console.log('all ok');
 process.exit(0);

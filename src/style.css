@@ -1012,6 +1012,7 @@ body.dropping::after {
     font-size: 16px; /* smaller, and iPhones zoom the page in on it */
     text-overflow: ellipsis;
   }
+  .top .nozzle-pick { flex: none; }
   #cards-menu-host { order: 2; }
   .cards-menu { font-size: 15px; }
   .cards-menu > summary { padding: 9px 12px; line-height: 20px; }
@@ -1023,6 +1024,9 @@ body.dropping::after {
   .top { column-gap: 8px; }
   .top h1 { font-size: 15px; letter-spacing: 0; }
   .top-right { gap: 6px; }
+  /* with a nozzle size, the printer has a row of its own */
+  .top:has(.nozzle-pick:not([hidden])) #printer-pick { flex-basis: 100%; }
+  .top .nozzle-pick { flex: 1; }
 }
 
 /* Pick your printer (src/start/pick.ts): the first page */
