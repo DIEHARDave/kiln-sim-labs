@@ -15,10 +15,11 @@ import { KLIPPER_PRINTERS, type Filaments } from './klipperprinters';
 import { DEVICES, type KlipperPrinter } from './device.ts';
 import { MoonShim } from './moonshim';
 import { MoonStore, type StoreFS } from './moonstore.ts';
+import { NOZZLE_FILE, nozzleConfig } from './nozzle.js';
 import { readDisk, writeDisk, type DiskFiles } from './disk';
 
 export type ToKlipper =
-  | { kind: 'start'; printer: KlipperPrinter; pyodide: string; speed: number; motors: 'demo' | 'foc'; plantModel?: boolean; disk?: DiskFiles }
+  | { kind: 'start'; printer: KlipperPrinter; pyodide: string; speed: number; motors: 'demo' | 'foc'; plantModel?: boolean; nozzle?: number | null; disk?: DiskFiles }
   | { kind: 'gcode'; line: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'speed'; speed: number }
@@ -196,6 +197,7 @@ async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
   await py.loadPackage(['cffi', 'jinja2']);
   py.unpackArchive(await (await fetch(printer.zip)).arrayBuffer(), 'zip', { extractDir: '/' });
   pyFS = py.FS;
+  if (m.nozzle) py.FS.writeFile(NOZZLE_FILE, nozzleConfig(m.nozzle));
   // back on after a power cut: the disk as the plug left it
   if (m.disk) writeDisk(py.FS, m.disk);
   for (const f of pendingFiles.splice(0)) writeFile(f.name, f.text);

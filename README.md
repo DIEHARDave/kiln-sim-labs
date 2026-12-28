@@ -30,6 +30,9 @@ localhost); where neither works the sim's own touchscreen takes its place.
 - `?printer=ad5x` or `?printer=creator5pro` and `?speed=20` set the
   printer and the simulation speed at load; the touchscreen's Settings
   change both.
+- `?printer=ad5x&nozzle=0.6`: the AD5X with that nozzle size saved (0.2 to
+  1 mm, 0.4 without it), also in the top bar. In the tests:
+  `startPrinter({ nozzle: 0.6 })`.
 
 In Christmas week (December 20 to 26) it snows, and the touchscreen starts
 with a snowball fight (`sleigh/`). `?xmas=1` shows it any day, `?xmas=0`
