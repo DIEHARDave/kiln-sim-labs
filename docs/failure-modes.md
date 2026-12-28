@@ -70,7 +70,7 @@ but it will happen). A test name is `file: part`.
 | What breaks | Seen | What should happen | Test | Fault |
 |---|---|---|---|---|
 | The power goes off in a print | printer | The print can go on, without homing into the part | none yet | |
-| A timer shorter than the simulator's clock can resolve | sim | The printer's time goes on (simulator only) | none yet | |
+| A wait shorter than the simulator's clock can resolve | sim | The printer's time goes on (simulator only): whole prints, one after another | prints: (three prints, also `ad5x`) | |
 
 ## Open
 

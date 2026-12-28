@@ -262,6 +262,10 @@ class LockstepReactor(reactor.PollReactor):
             next_t = min(next_t, sr.kiln_pump())
         return next_t
     def _advance(self, waketime):
+        # At least 1 us on: the boards' time is in whole ns, and a wait of a
+        # clock tick or two (a serialqueue's, for a message due just now)
+        # rounded to none: klippy then waited for ever, the printer stopped
+        waketime = max(waketime, self.monotonic() + 0.000001)
         t = run_sync(js.kilnHost.advance(waketime))
         self._set_time(t)
         self._charge.ran(t)
