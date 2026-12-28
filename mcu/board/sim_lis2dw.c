@@ -3,9 +3,11 @@
 // select). Its registers as Klipper's lis2dw.py and sensor_lis2dw.c use
 // them: WHO_AM_I, CTRL_REG1 (0x94: 1600 Hz, 14 bit), the FIFO's control
 // and count, the data. It takes a sample every 1/1600 s of the board's
-// clock into its 32-entry FIFO while that runs: the next of the ones the
-// host queued (wasm_lis_push: what the head feels, sim_shake.c on the main
-// board through src/emu/c5sense.js), the last one again when none waits.
+// clock into its 32-entry FIFO while that runs: what the head felt then
+// (wasm_lis_push, each with its time: sim_shake.c on the main board
+// through src/emu/c5sense.js), all of it LATE_US late, since the page
+// brings it over in steps. Always the same: a delay that changed from one
+// measurement to the next would turn the ripple's phase.
 // An overrun drops the oldest, as the chip's continuous mode does.
 //
 // Copyright (C) 2026  Hunter Laux
@@ -31,10 +33,12 @@ uint64_t wasm_clock64(void); // timer.c
 #define R_FIFO_SAMPLES 0x2F
 #define ODR 1600
 #define FIFO_N 32
-#define WAIT_N 64
+#define WAIT_N 128
+#define LATE_US 6000
 
 static uint8_t regs[64] = { [R_WHO_AM_I] = 0x44 };
 static int16_t fifo[FIFO_N][3], wait_q[WAIT_N][3];
+static int64_t wait_t[WAIT_N]; // when it was felt, the board's clock
 static uint8_t fifo_head, fifo_count, overrun, wait_head, wait_count;
 static int16_t now[3] = { 0, 2048, 0 }; // at rest: 1 g along the chip's Y
 static uint64_t next_sample;            // the clock at the next sample (0: not sampling)
@@ -46,18 +50,40 @@ wasm_lis_on(void)
     return (regs[R_CTRL1] & 0xF0) && (regs[R_FIFO_CTRL] & 0xE0);
 }
 
-// The next sample, in the chip's own counts (left justified, 14 bit)
+// What the head felt `age` us ago, in the chip's own counts (left justified,
+// 14 bit); in order
 EXPORT void
-wasm_lis_push(int x, int y, int z)
+wasm_lis_push(int x, int y, int z, double age)
 {
     if (wait_count == WAIT_N) {
         wait_head = (wait_head + 1) % WAIT_N;
         wait_count--;
     }
-    int16_t *s = wait_q[(wait_head + wait_count++) % WAIT_N];
-    s[0] = x & ~3;
-    s[1] = y & ~3;
-    s[2] = z & ~3;
+    int at = (wait_head + wait_count++) % WAIT_N;
+    int16_t *s = wait_q[at];
+    wait_t[at] = (int64_t)wasm_clock64() - (int64_t)(age * (CONFIG_CLOCK_FREQ / 1000000));
+    s[0] = x;
+    s[1] = y;
+    s[2] = z;
+}
+
+// What the chip feels at clock t, into now[]
+static void
+feel(int64_t t)
+{
+    t -= (int64_t)LATE_US * (CONFIG_CLOCK_FREQ / 1000000);
+    while (wait_count > 1 && wait_t[(wait_head + 1) % WAIT_N] <= t) {
+        wait_head = (wait_head + 1) % WAIT_N;
+        wait_count--;
+    }
+    if (!wait_count || wait_t[wait_head] > t)
+        return; // nothing from then: as before
+    int a = wait_head, b = (wait_head + 1) % WAIT_N;
+    double f = 0;
+    if (wait_count > 1 && wait_t[b] > wait_t[a])
+        f = (double)(t - wait_t[a]) / (wait_t[b] - wait_t[a]);
+    for (int i = 0; i < 3; i++)
+        now[i] = (int16_t)(wait_q[a][i] + (f ? f * (wait_q[b][i] - wait_q[a][i]) : 0)) & ~3;
 }
 
 static void
@@ -71,12 +97,7 @@ catch_up(void)
     if (!next_sample)
         next_sample = t + step;
     while (next_sample <= t) {
-        if (wait_count) {
-            for (int i = 0; i < 3; i++)
-                now[i] = wait_q[wait_head][i];
-            wait_head = (wait_head + 1) % WAIT_N;
-            wait_count--;
-        }
+        feel(next_sample);
         if (fifo_count == FIFO_N) {
             fifo_head = (fifo_head + 1) % FIFO_N;
             fifo_count--;

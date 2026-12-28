@@ -210,9 +210,9 @@ export class WasmBoard {
     return !!this.M._wasm_lis_on?.();
   }
 
-  /** Its next sample, in the chip's counts */
-  pushAccel(x, y, z) {
-    this.M._wasm_lis_push?.(x, y, z);
+  /** What it felt `age` us ago, in the chip's counts */
+  pushAccel(x, y, z, age) {
+    this.M._wasm_lis_push?.(x, y, z, age);
   }
 
   /** A motor's own ripple at one speed (sim_shake.c): [harmonic, direction, knot, Hz, cos, sin (mrad electrical)] */

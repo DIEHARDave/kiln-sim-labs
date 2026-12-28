@@ -1,0 +1,80 @@
+# Failure modes
+
+What has gone wrong on real printers or in the simulator, what Kiln OS should do about it, and
+the test that breaks the simulated printer that way. Seen something new? Add a row, with "none
+yet" as its test until there is one. `tests/failuremodes.test.mjs` checks that every test named
+here exists and that every fault the simulator can inject is listed.
+
+Run them: `node --experimental-wasm-jspi mcu/test/faults.mjs [part ...]` (what breaks) and
+`mcu/test/calibrate.mjs [part ...]` (the calibrations and what spoils them).
+
+**Seen**: *printer* (on a real one), *sim* (found by the simulator first), *expected* (not seen,
+but it will happen). A test name is `file: part`.
+
+## Creator 5: nozzle, heaters, sensors
+
+| What breaks | Seen | What should happen | Test | Fault |
+|---|---|---|---|---|
+| The nozzle is out, or not pushed in all the way. On this printer the thermistor is part of the nozzle, so its reading goes too | printer | Shutdown within about 2 s; the message names the tool and says to seat its nozzle | faults: nozzle-out | `nozzleOut` |
+| The same with nothing heating | expected | The same message | faults: nozzle-out-idle | `nozzleOut` |
+| A thermistor's wire breaks while heating | expected | Heaters off within seconds. It looks the same as a missing nozzle, so the message says that | faults: sensor-open | `sensorOpen` |
+| A thermistor reads the air, not the block | expected | "Not heating at expected rate", about 25 s; the nozzle stays under 200 °C | faults: sensor-loose | `sensorLoose` |
+| A hotend's heater is dead | expected | "Not heating at expected rate", about 25 s | faults: heater-dead | `heaterDead` |
+| The bed's heater is dead | expected | The same, about 65 s | faults: bed-dead | `heaterDead` |
+| A hotend's heater switch is stuck on | expected | Shutdown at `max_temp` (330 °C), then the hotends' supply goes off and it cools. From 200 °C that takes about 40 s: see Open | faults: heater-stuck | `heaterStuck` |
+
+## Creator 5: tools and carriage
+
+| What breaks | Seen | What should happen | Test | Fault |
+|---|---|---|---|---|
+| A tool is missing from its dock | expected | Homing Z is refused and names the tool; the carriage hits nothing | faults: missing-tool | `missing` |
+| The grip closes but takes no tool | expected | The tool change stops, nothing is hit | faults: no-grip | `noGrip` |
+| The carriage was off and homes a little elsewhere | printer | The bowl shows it; the docks are corrected and checked before any tool is picked up | calibrate: moved | `carriage` |
+| The carriage homes elsewhere, seen by the bowl alone | printer | The bowl reads the shift within 0.05 mm | calibrate: carriage | `carriage` |
+| A tool sits loose in the lock (lines beside where they should be) | printer | A firmer grip; X/Y repeats | none yet | |
+| The head comes too close to a docked tool's lever | printer | The path is refused | none yet | |
+| A tool falls off during a print | expected | The print pauses | none yet | |
+
+## Creator 5: calibration
+
+| What breaks | Seen | What should happen | Test | Fault |
+|---|---|---|---|---|
+| The build plate is still on for the bowl | expected | The pin meets it and the run stops | calibrate: bowl | |
+| Filament on a nozzle's tip | printer | That tool reads too long by as much; the page asks for clean nozzles | calibrate: dirty | `dirty` |
+| The bowl's sensor hasn't settled after a firm touch | sim | The next touch waits up to 8 s | calibrate: guided | |
+| Loose belts | printer | The input shaper finds a clearly lower frequency | calibrate: belts | `belts` |
+| The ripple calibration refuses the motors as shipped | sim | It runs, below the speed the loop closes at | calibrate: ripple | |
+
+## Creator 5: filament
+
+| What breaks | Seen | What should happen | Test | Fault |
+|---|---|---|---|---|
+| A clog or a tangle: the motor turns, the strand doesn't | printer | The print pauses within about 50 mm and says which tool | faults: filament-stuck | `stuck` |
+| The spool runs out | expected | It prints what is left in the tube, then pauses | faults: filament-runout | `runout` |
+| A partly clogged nozzle: thin lines that roll up into blobs, looking like too much plastic | printer | Nothing notices it today | none yet | |
+
+## AD5X
+
+| What breaks | Seen | What should happen | Test | Fault |
+|---|---|---|---|---|
+| A spool runs out in a print | printer | It prints until the toolhead is dry, then feeds from the IFS | ad5x-runout: (needs a Happy Hare build) | |
+| A strand jams in the IFS feeder | printer | The load stops and names the slot | none yet | |
+| A strand moves that isn't in use | printer | The print pauses | none yet | |
+| The IFS drivers reset in a print | printer | Shutdown; nothing says "cable or supply" yet | none yet | |
+| The Wi-Fi chip stops answering | printer | The print goes on; Wi-Fi comes back by itself | none yet | |
+| A Z offset far out of range from a calibration page | printer | Refused beyond ±1 mm | none yet | |
+
+## Any printer
+
+| What breaks | Seen | What should happen | Test | Fault |
+|---|---|---|---|---|
+| The power goes off in a print | printer | The print can go on, without homing into the part | none yet | |
+| A timer shorter than the simulator's clock can resolve | sim | The printer's time goes on (simulator only) | none yet | |
+
+## Open
+
+- **A stuck heater switch** is only noticed at `max_temp`, as in Klipper everywhere. Whether to stop
+  earlier (far over the target with the heater commanded off) isn't decided.
+- **The ripple calibration in the simulator** ends with one motor badly corrected in about one run
+  of ten. The cause isn't known, nor whether a printer can do it. Kiln doesn't compare the result
+  with the start before offering to save it.

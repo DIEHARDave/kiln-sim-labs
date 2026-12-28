@@ -2,8 +2,9 @@
 // 5 toolhead's probe; Kiln OS's src/stm32/freqcount.c) on a simulated
 // input. The commands, the sample values and their reporting are the real
 // module's; in place of the timers, a timer of Klipper's own ends a block
-// every sample period and counts the edges of the frequency the host sets
-// (the oscillator: wasm_set_freq).
+// after about a sample period: a whole number of edges of the frequency the
+// host sets (the oscillator: wasm_set_freq) and the clock ticks they took,
+// as the real one counts (about 4 Hz of 1.4 MHz at 400 samples a second).
 //
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
@@ -34,9 +35,9 @@ struct freqcount {
     struct sensor_bulk sb;
     struct trigger_analog *ta;
     struct timer timer;
-    uint32_t target_ticks;
+    uint32_t target_ticks, n, ticks; // n edges take ticks
     uint8_t flags, shift, active;
-    double phase; // edges counted toward the next one
+    double phase; // the part of a tick the last block ended late by
     struct { uint32_t time, ticks, n; } ring[4];
     uint8_t head, tail, errors;
 };
@@ -51,27 +52,37 @@ EXPORT void wasm_set_freq(double hz) { input_hz = hz > 0 ? hz : 0; }
 
 void command_config_freqcount(uint32_t *args);
 
+// The next block: the edges nearest a sample period, and how long they take
+static void
+fc_block(struct freqcount *fc)
+{
+    fc->n = input_hz * fc->target_ticks / CONFIG_CLOCK_FREQ + .5;
+    fc->ticks = fc->target_ticks;
+    if (!fc->n)
+        return; // no signal: look again a period later
+    double ticks = fc->n * (double)CONFIG_CLOCK_FREQ / input_hz + fc->phase;
+    fc->ticks = ticks;
+    fc->phase = ticks - fc->ticks;
+}
+
 static uint_fast8_t
 fc_event(struct timer *t)
 {
     struct freqcount *fc = container_of(t, struct freqcount, timer);
     if (!fc->active)
         return SF_DONE;
-    // The edges in this period: whole counts, the remainder carried on
-    double edges = fc->phase + input_hz * fc->target_ticks / CONFIG_CLOCK_FREQ;
-    uint32_t n = (uint32_t)edges;
-    fc->phase = edges - n;
     uint8_t next = (fc->head + 1) % ARRAY_SIZE(fc->ring);
     if (next == fc->tail) {
         fc->errors |= 1 << FE_OVERRUN;
-    } else if (n) {
+    } else if (fc->n) {
         fc->ring[fc->head].time = t->waketime;
-        fc->ring[fc->head].ticks = fc->target_ticks;
-        fc->ring[fc->head].n = n;
+        fc->ring[fc->head].ticks = fc->ticks;
+        fc->ring[fc->head].n = fc->n;
         fc->head = next;
     }
     sched_wake_task(&freqcount_wake);
-    t->waketime += fc->target_ticks;
+    fc_block(fc);
+    t->waketime += fc->ticks;
     return SF_RESCHEDULE;
 }
 
@@ -122,7 +133,8 @@ command_query_freqcount(uint32_t *args)
     fc->phase = 0;
     sensor_bulk_reset(&fc->sb);
     fc->active = 1;
-    fc->timer.waketime = timer_read_time() + fc->target_ticks;
+    fc_block(fc);
+    fc->timer.waketime = timer_read_time() + fc->ticks;
     sched_add_timer(&fc->timer);
 }
 DECL_COMMAND(command_query_freqcount,

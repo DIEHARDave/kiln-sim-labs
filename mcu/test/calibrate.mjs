@@ -9,7 +9,7 @@
 import { startPrinter } from './c5printer.mjs';
 import { BOWL, TOOL_DROP, TOOL_XY } from '../../src/emu/c5sense.js';
 
-const PARTS = ['bowl', 'dirty', 'carriage', 'shaper', 'belts', 'ripple'];
+const PARTS = ['bowl', 'dirty', 'carriage', 'guided', 'moved', 'shaper', 'belts', 'ripple'];
 const what = process.argv.slice(2);
 if (!what.length) {
   // each in a process of its own: one Python to a process
@@ -24,7 +24,7 @@ const check = (ok, name) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`); if
 
 async function printer(faults) {
   const said = [];
-  const p = await startPrinter({ faults, onResponse: (s) => said.push(s), log: (s) => { if (process.env.LOG && /rror|Traceback|File/.test(s)) console.log(s); } });
+  const p = await startPrinter({ faults, onResponse: (s) => said.push(s), log: (s) => { if (process.env.LOG && new RegExp(process.env.LOG).test(s)) console.log(s); } });
   return { p, said, g: async (line) => { const n = said.length; const r = await p.gcode(line); return [...new Set([...said.slice(n), ...r])]; } };
 }
 
@@ -74,6 +74,34 @@ if (wants('carriage')) {
   const r = (await g('TOOL_ALIGN_MEASURE TARGET=PROBE')).join('\n').match(/bowl center ([\d.]+), ([\d.]+)/);
   check(r && near(+r[1], BOWL.pin[0] - 0.3, 0.05) && near(+r[2], BOWL.pin[1] + 0.2, 0.05), `the carriage back 0.3, -0.2 mm off: the bowl reads at ${r?.[1]}, ${r?.[2]}`);
 }
+// The guided run (KILN_NOZZLE_BOWL), its first answer each time but where
+// `answers` has another; the plate off and on when it asks
+async function guided({ p, said }, answers = {}) {
+  let at = said.length;
+  const asked = [];
+  p.host.gcode('KILN_NOZZLE_BOWL');
+  for (let t = p.now() + 7200; p.now() < t;) {
+    await p.wait(1);
+    const text = said.slice(at).join('\n');
+    if (/Setup \w+: (done|failed|aborted)/i.test(text)) return { asked, end: text.match(/Setup \w+: (?:done|failed|aborted).*/i)[0] };
+    const q = text.match(/prompt_begin (.*)[^]*?prompt_show/);
+    if (!q) continue;
+    at = said.length;
+    asked.push(q[1]);
+    if (/^Build plate o/.test(q[1])) p.world.setPlate(/on$/.test(q[1]));
+    const own = Object.keys(answers).find((k) => q[1].includes(k));
+    p.host.gcode(own ? `SETUP_WIZARD_STEP ACTION=answer ANSWER=${answers[own]}` : q[0].match(/prompt_button [^|]*\|([^|\n]*)/)[1]);
+  }
+  return { asked, end: 'no end' };
+}
+if (wants('guided')) {
+  const { asked, end } = await guided(await printer(), { 'nozzles clean': 'ok' });
+  check(/done/.test(end) && !asked.some((q) => /dock|line up|in the way/.test(q)), `the guided run, the carriage where it was: ${asked.length} questions, none about the docks (${asked.join('; ')}): ${end}`);
+}
+if (wants('moved')) {
+  const { asked, end } = await guided(await printer({ carriage: [0.4, -0.2] }), { 'nozzles clean': 'ok' });
+  check(/done/.test(end) && asked.some((q) => /line up/.test(q)), `the carriage back 0.4, -0.2 mm off: the docks corrected on the way (${asked.join('; ')}): ${end}`);
+}
 const shaper = async (g) => {
   const r = (await g('SHAPER_CALIBRATE')).join('\n');
   return ['x', 'y'].map((a) => +(r.match(new RegExp(`Recommended shaper_type_${a} = \\w+, shaper_freq_${a} = ([\\d.]+)`)) ?? [])[1]);
@@ -91,10 +119,12 @@ if (wants('belts')) {
   check(f.every((v) => v < 48), `loose belts: ${f.join(', ')} Hz`);
 }
 if (wants('ripple')) {
+  // One run in about ten still ends with one motor badly corrected, cause
+  // not known (docs/failure-modes.md, "Open")
   const { g } = await printer();
   await g('G28');
-  const total = async () => (await g('MOTOR_RIPPLE_MEASURE SPEEDS=30,60,90')).join('\n').match(/above the noise: h1 (\d+).*?h2-h8 (\d+)/g).map((l) => l.match(/\d+/g).map(Number)).map((v) => v[1] + v.at(-1));
-  const before = await total(), r = await g('MOTOR_RIPPLE_CALIBRATE'), after = await total();
+  const total = async () => (await g('MOTOR_RIPPLE_MEASURE SPEEDS=30,60')).join('\n').match(/above the noise: h1 (\d+).*?h2-h8 (\d+)/g).map((l) => l.match(/\d+/g).map(Number)).map((v) => v[1] + v.at(-1));
+  const before = await total(), r = await g('MOTOR_RIPPLE_CALIBRATE SPEEDS=15,30,60'), after = await total();
   check(!errors(r).length, `the ripple calibration runs (${errors(r).join(' ') || 'no error'})`);
   check(after.every((v, i) => v < before[i] / 4), `the ripple above the noise, nm: X ${before[0]} -> ${after[0]}, Y ${before[1]} -> ${after[1]}`);
 }

@@ -38,7 +38,7 @@ const SHAKE_HZ = [55.5, 54.5], DAMPING = 0.08, TOOL_SHARE = 0.96;
 // The chip: mm/s^2 a count (lis2dw.py), its noise (assumed), the axes as
 // the printer has them (axes_map: -x, z, y)
 const MM_S2 = (9.80665 * 1.952) / 4, G_COUNTS = Math.round(9806.65 / MM_S2), NOISE = 45;
-const CONTROL_HZ = 2000, ODR = 1600; // sim_shake.c's samples, the chip's
+const CONTROL_HZ = 2000; // sim_shake.c's samples
 
 // A small noise source of its own: the same run gives the same noise
 class Noise {
@@ -65,8 +65,7 @@ export class C5Sense {
     this.touchAt = 0;
     this.t = null;
     this.held = null;
-    this.frac = 0;
-    this.last = [0, 0];
+    this.shakeAt = null; // the last sample's time, us
     RIPPLE.forEach((motor, ch) => motor.forEach((h) => main.setRipple?.(ch, h)));
   }
 
@@ -126,22 +125,21 @@ export class C5Sense {
     this._accel();
   }
 
-  // The head's shaking since the last call, at the chip's rate
+  // The head's shaking since the last call, each sample with its time (a
+  // main board control period apart)
   _accel() {
     const got = this.main.takeShake?.();
-    if (!got || !this.eboard.lisOn?.()) return;
-    const step = CONTROL_HZ / ODR;
-    for (const now of got) {
-      // the chip's samples that fall between the last one and this
-      while (this.frac < 1) {
-        const f = this.frac, ax = this.last[0] + (now[0] - this.last[0]) * f, ay = this.last[1] + (now[1] - this.last[1]) * f;
-        const n = () => this.noise.next() * NOISE;
-        this.eboard.pushAccel(clamp((-ax + n()) / MM_S2), clamp(G_COUNTS + n() / MM_S2), clamp((ay + n()) / MM_S2));
-        this.frac += step;
-      }
-      this.frac -= 1;
-      this.last = now;
-    }
+    if (!got || !got.length) return;
+    const now = this.main.parkTime() / 1e3, step = 1e6 / CONTROL_HZ; // us
+    // the last sample's time: counted on, set again if any were lost
+    this.shakeAt = (this.shakeAt ?? now - got.length * step) + got.length * step;
+    if (Math.abs(now - this.shakeAt) > 3 * step) this.shakeAt = now;
+    if (!this.eboard.lisOn?.()) return;
+    const n = () => this.noise.next() * NOISE;
+    got.forEach(([ax, ay], i) => {
+      const age = now - this.shakeAt + (got.length - 1 - i) * step;
+      this.eboard.pushAccel(clamp((-ax + n()) / MM_S2), clamp(G_COUNTS + n() / MM_S2), clamp((ay + n()) / MM_S2), age);
+    });
   }
 }
 

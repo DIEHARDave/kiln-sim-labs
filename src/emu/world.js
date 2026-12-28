@@ -44,6 +44,8 @@ const E_STEP = { port: 1, pin: 14 }, E_DIR = { port: 1, pin: 15 };
 export const E_MM_PER_STEP = 18.2 / (200 * 16 * 6.5);
 const ENCODER = [[0, 15], [1, 13], [1, 11], [1, 12]].map(([port, p]) => ({ port, pin: p }));
 const ENCODER_MM = 1;
+// The filament switches (heater board, [filament_switch_sensor filament_t0-3], "!"): filament there reads low
+const FILAMENT = ['PC13', 'PC14', 'PC3', 'PA2'].map(pin);
 // The docks as bodies the carriage can hit: c5docks.js
 const EV_GPIO_LEVEL = 1;
 // The probe pin's oscillator on the toolhead board's frequency counter
@@ -77,7 +79,8 @@ export class C5World {
    *   without it, no tool changer
    * @param {number[][]} [o.docks]  the carriage's X, Y at each tool's dock
    * @param {import('./wasmboard.js').WasmBoard} [o.level]  the level board: the alignment bowl's sensor (c5sense.js)
-   * @param {{noGrip?: boolean, missing?: number[], dirty?: number[], carriage?: number[], belts?: number}} [o.faults]  faults to test with
+   * @param {{noGrip?: boolean, missing?: number[], dirty?: number[], carriage?: number[], belts?: number, nozzleOut?: number[], stuck?: number[], runout?: number[], heaterDead?: (number|string)[], heaterStuck?: (number|string)[], sensorOpen?: (number|string)[], sensorLoose?: (number|string)[]}} [o.faults]  faults to test with, also changed later in `faults`
+   *   (docs/failure-modes.md; heaters and sensors: thermal.js; nozzleOut: the nozzle unit pulled out, its heater and thermistor with it; stuck, runout: those tools' filament)
    *   (dirty, belts: c5sense.js; carriage: put back [x, y] mm off, so X and Y home that far from before)
    * @param {boolean} [o.forward]  keep the toolhead board's events for takeEboardEvents()
    * @param {{ update(): void }} [o.thermal]  the heaters, for boards that don't model them (thermal.js)
@@ -106,6 +109,7 @@ export class C5World {
     // faults to test with: noGrip (closing the grip takes no tool),
     // missing: [n...] (those docks are empty)
     this.faults = { noGrip: false, missing: [], ...faults };
+    if (thermal) thermal.faults = this.faults;
     this.sense = new C5Sense({ main, eboard, level, faults: this.faults });
     this.grip = { mm: 0, dir: 1 };
     this.extruder = { mm: 0, dir: 1, encoderAt: 0, level: [0, 0, 0, 0] };
@@ -211,13 +215,14 @@ export class C5World {
       const gripped = t.held || t.released === true;
       this._set(`dock${i}`, this.heater, DOCK_SWITCH[i], inDock);
       this._set(`grip${i}`, this.heater, GRIP_SWITCH[i], gripped);
+      if (this.faults.runout) this._set(`filament${i}`, this.heater, FILAMENT[i], !this.faults.runout.includes(i));
     });
     this._set('gripEnd', this.eboard, GRIP_ENDSTOP, this.grip.mm <= 0);
     // the held tool's filament moves with the motor: its encoder turns
     const e = this.extruder, held = this.heldTool();
     while (Math.abs(e.mm - e.encoderAt) >= ENCODER_MM) {
       e.encoderAt += Math.sign(e.mm - e.encoderAt) * ENCODER_MM;
-      if (held >= 0) {
+      if (held >= 0 && !this.faults.stuck?.includes(held) && !this.faults.runout?.includes(held)) {
         e.level[held] ^= 1;
         this.heater.setInput(ENCODER[held].port, ENCODER[held].pin, e.level[held]);
       }
