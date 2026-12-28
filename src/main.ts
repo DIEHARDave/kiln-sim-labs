@@ -814,7 +814,7 @@ function updateEmuReadout(e: EmulatedPrinter): void {
   const state = escapeHtml(emuStage || String(st?.state ?? 'starting'));
   const turns = e.angles.map((a) => a / (Math.PI * 2));
   readout.innerHTML = `
-    <div><span>Firmware</span><b>${klipperEngine ? "3 MCUs, Klipper's code" : '3 MCUs, emulated'}</b><small>${klipperEngine ? (profile.id === 'creator5pro' ? `${state}; ${motorsLabel}` : state) : state}</small></div>
+    <div><span>Firmware</span><b>${klipperEngine ? `${profile.id === 'creator5pro' ? 4 : 3} MCUs, Klipper's code` : '3 MCUs, emulated'}</b><small>${klipperEngine ? (profile.id === 'creator5pro' ? `${state}; ${motorsLabel}` : state) : state}</small></div>
     <div><span>Motor A</span><b>${turns[0].toFixed(3)} rev</b></div>
     <div><span>Motor B</span><b>${turns[1].toFixed(3)} rev</b></div>
     <div><span>Motor Z</span><b>${turns[2].toFixed(3)} rev</b></div>
