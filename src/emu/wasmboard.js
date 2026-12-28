@@ -44,6 +44,8 @@ export class WasmBoard {
     this.tx = [];
     this.lost = 0;
     this.memo = new Map(); // inputs set, for after a reset
+    this.driven = new Map(); // outputs not at 0: pin -> its event's type
+    this.owed = []; // events from before a reset, and the outputs it let go
   }
 
   async _boot() {
@@ -93,6 +95,11 @@ export class WasmBoard {
 
   _reset() {
     const at = this.parkNs = this._now();
+    // the fresh instance's outputs are at 0 and it doesn't say so: a
+    // heater that was on goes off here, a direction pin back to low
+    this.owed = this.readEvents();
+    for (const [p, type] of this.driven) this.owed.push([at / 1e9, type, p >> 4, p & 15, 0]);
+    this.driven.clear();
     this.log(`${this.name}: reset`);
     this.resetting = (async () => {
       this.offsetNs = at;
@@ -126,7 +133,7 @@ export class WasmBoard {
 
   /** The output events since the last call: [t (s), type, port, pin, value] */
   readEvents(max = Infinity) {
-    const M = this.M, out = [];
+    const M = this.M, out = this.owed.splice(0, max);
     while (out.length < max) {
       const n = M._wasm_events(this.evbuf, Math.min(EVBUF, max - out.length));
       if (!n) break;
@@ -134,8 +141,10 @@ export class WasmBoard {
       for (let i = 0; i < n; i++) {
         const t = (this.offsetNs + (ev[3 * i] / this.freq) * 1e9) / 1e9;
         const pin = ev[3 * i + 1], v = ev[3 * i + 2];
-        if (v >= 0x80000000) out.push([t, EV_PWM, pin >> 4, pin & 15, v - 0x80000000]);
-        else out.push([t, EV_GPIO_LEVEL, pin >> 4, pin & 15, v]);
+        const type = v >= 0x80000000 ? EV_PWM : EV_GPIO_LEVEL, value = type === EV_PWM ? v - 0x80000000 : v;
+        if (value) this.driven.set(pin, type);
+        else this.driven.delete(pin);
+        out.push([t, type, pin >> 4, pin & 15, value]);
       }
     }
     return out;
