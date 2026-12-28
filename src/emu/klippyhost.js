@@ -224,6 +224,11 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
   let wake = () => {};
   const host = {
     async parkTime() { return T0 + now(); },
+    /** The time of the board at `path` itself, just after what it sent (null: no such board) */
+    boardTime(path) {
+      const b = boards.find((x) => x.path === path);
+      return b ? T0 + b.board.parkTime() / 1e9 : null;
+    },
     status(json) { onStatus(JSON.parse(json)); },
     async advance(waketime) {
       const target = waketime - T0;

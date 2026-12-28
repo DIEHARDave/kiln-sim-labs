@@ -104,7 +104,7 @@ class Motor {
   constructor(o) {
     Object.assign(this, o);
     this.at = 0;
-    this.sign = 1;
+    this.sign = o.up === 0 ? 1 : -1; // its direction pin is low at power-on, and says so only when it changes
     this.level = 0;
     this.enabled = !o.enable;
   }

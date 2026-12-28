@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { PrinterProfile } from '../sim/profiles';
+import { Belt, type Wrap } from './belt';
 import { Batch, glass, makeFan, mat } from './creator5';
 
 const NOZZLE = 300;
@@ -27,7 +28,10 @@ const CX = (F.x0 + F.x1) / 2, CY = (F.y0 + F.y1) / 2;
 const E = { joints: [43, 225, 412, 562], top: 604, out: 5, corner: 26 };
 const ROD = { hi: 81, lo: 27, r: 4, y: 37 }; // the X rods, from the nozzle
 const BELT_H = [368, 345];
-const BELT = { xl: -36, xr: 266, front: -14, back: 296, in: 11 };
+// the corner pulleys (20 teeth, radius to the belt's middle); the beam's
+// idlers (rb) stand just clear of the head, which fixes the corners' X
+const BELT = { xl: -45, xr: 275, front: -10, back: 296, r: 40 / (2 * Math.PI), rb: 6.3, y: 33 };
+const Y_ROD = [-30, 260];
 const SCREWS = [[-43, 32], [270, 32], [113, 260]]; // the three Z screws
 const SHAFTS = [[-43, 4], [270, 4], [89, 260], [137, 260]];
 const IFS = { x0: 302, x1: 355, y0: 78, y1: 210, h0: 398, h1: 479, pitch: 16.5, y: 152, x: 330 };
@@ -272,7 +276,8 @@ export class AD5XModel {
   private pulleys: THREE.Group[] = [];
   private screws: THREE.Group[] = [];
   private spools: THREE.Group[] = [];
-  private belts: THREE.Mesh[] = [];
+  private belts: Belt[] = [];
+  private beltAt = new THREE.Vector2(NaN, NaN);
   private tubes: Hose[] = [];
   private strands: Hose[] = [];
   private clip = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 11, 20, 1, true), mat(COLOR.black, { side: THREE.DoubleSide }));
@@ -529,18 +534,19 @@ export class AD5XModel {
   private gantry(): void {
     const b = new Batch(), bb = new Batch(), { rod, black, motor, plastic } = this.m;
     // Y: a rod to each side
-    for (const x of [BELT.xl + 6, BELT.xr - 6]) {
+    for (const x of Y_ROD) {
+      const [x0, x1] = x < CX ? [x - 26, x + 15] : [x - 15, x + 26]; // the rod's and the belts' corner
       const g = new THREE.CylinderGeometry(4, 4, BELT.back - BELT.front + 26, 14).rotateX(Math.PI / 2);
       b.place(g, rod, x, 356.5, -(BELT.front + BELT.back) / 2);
-      b.box(plastic, x - 15, x + 15, F.y0 + 6, F.y0 + 22, 338, 376); // front idler blocks
-      b.box(plastic, x - 15, x + 15, BELT.back + 6, BELT.back + 16, 338, 376);
+      b.box(plastic, x0, x1, F.y0 + 6, F.y0 + 21, 338, 376); // front idler blocks
+      b.box(plastic, x0, x1, BELT.back + 9, BELT.back + 18, 338, 376);
     }
     // the motors hang at the rear corners, one belt lower than the other
     [[BELT.xl, BELT_H[0]], [BELT.xr, BELT_H[1]]].forEach(([x, h], i) => {
       b.box(motor, x + (i ? -34 : -8), x + (i ? 8 : 34), BELT.back - 21, BELT.back + 21, h - 48, h - 12);
       b.box(rod, x + (i ? -34 : -8), x + (i ? 8 : 34), BELT.back - 21, BELT.back + 21, h - 12, h - 8);
       const p = new THREE.Group(), pb = new Batch();
-      pb.cyl(rod, 6.4, 0, 0, -4, 4, 20);
+      pb.cyl(rod, BELT.r - 0.75, 0, 0, -4, 4, 20);
       pb.cyl(rod, 8, 0, 0, 4, 5, 20);
       pb.cyl(rod, 8, 0, 0, -5, -4, 20);
       pb.box(black, -1, 1, -7, 7, 5, 5.6);
@@ -550,24 +556,30 @@ export class AD5XModel {
       this.root.add(p);
     });
     // idlers in the corners the motors aren't in
-    for (const [x, y, h] of [[BELT.xl, BELT.front, 0], [BELT.xr, BELT.back, 0], [BELT.xr, BELT.front, 1], [BELT.xl, BELT.back, 1]]) b.cyl(rod, 6.2, x, y, BELT_H[h] - 5, BELT_H[h] + 5, 18);
+    for (const [x, y, h] of [[BELT.xl, BELT.front, 0], [BELT.xr, BELT.back, 0], [BELT.xr, BELT.front, 1], [BELT.xl, BELT.back, 1]]) {
+      b.cyl(rod, BELT.r - 0.75, x, y, BELT_H[h] - 5, BELT_H[h] + 5, 18);
+      for (const f of [-4.5, 4.5]) b.cyl(rod, 8, x, y, BELT_H[h] + f - 0.5, BELT_H[h] + f + 0.5, 20);
+    }
     b.into(this.root);
     // the beam: two round rods between ribbed end blocks
     for (const up of [ROD.hi, ROD.lo]) bb.cylX(rod, ROD.r, -30, 262, ROD.y, NOZZLE + up, 16);
-    for (const [x0, x1] of [[BELT.xl - 7, -26], [252, BELT.xr + 7]]) {
+    for (const [x0, x1] of [[-52, -26], [252, 282]]) {
       bb.box(black, x0, x1, ROD.y - 19, ROD.y + 19, NOZZLE + 20, NOZZLE + 37);
       bb.box(black, x0, x1, ROD.y - 19, ROD.y + 19, NOZZLE + 74, NOZZLE + 90);
       bb.box(black, x0, x1, ROD.y + 9, ROD.y + 19, NOZZLE + 37, NOZZLE + 74);
       for (let y = ROD.y - 16; y < ROD.y + 18; y += 6) bb.box(plastic, x0 - 0.8, x1 + 0.8, y, y + 2, NOZZLE + 75, NOZZLE + 89);
-      const x = x0 < 0 ? BELT.xl + BELT.in : BELT.xr - BELT.in;
-      for (const h of BELT_H) bb.cyl(rod, 5.6, x, ROD.y, h - 5, h + 5, 18);
+    }
+    // the beam's idlers, one to a belt at each end (at Y 0 of the beam)
+    for (const [i, stops] of this.beltStops(0, 0).entries()) for (const w of [stops[1], stops[5]]) {
+      bb.cyl(rod, BELT.rb - 0.75, w.x, w.y, BELT_H[i] - 4, BELT_H[i] + 4, 18);
+      for (const f of [-4.5, 4.5]) bb.cyl(rod, BELT.rb + 0.6, w.x, w.y, BELT_H[i] + f - 0.5, BELT_H[i] + f + 0.5, 18);
+      bb.cyl(rod, 2, w.x, w.y, NOZZLE + 30, NOZZLE + 78, 10); // its shaft
     }
     bb.into(this.beam);
     const beltM = mat(0x17181b, { roughness: 0.85, metalness: 0 });
-    for (let i = 0; i < 12; i++) {
-      const s = new THREE.Mesh(new THREE.BoxGeometry(1, 6.5, 1.5), beltM);
-      this.belts.push(s);
-      this.root.add(s);
+    for (let i = 0; i < 2; i++) {
+      this.belts.push(new Belt(6.5, 1.5, beltM));
+      this.root.add(this.belts[i].mesh);
     }
   }
 
@@ -756,13 +768,25 @@ export class AD5XModel {
     this.enclosure.add(name);
   }
 
-  // One belt run from a to b at height h
-  private run(i: number, ax: number, ay: number, bx: number, by: number, h: number): void {
-    const s = this.belts[i], len = Math.hypot(bx - ax, by - ay);
-    s.visible = len > 0.5;
-    s.scale.x = Math.max(len, 0.5);
-    s.position.set((ax + bx) / 2, h, -(ay + by) / 2);
-    s.rotation.y = Math.atan2(by - ay, bx - ax);
+  // The belts' pulleys with the head at x, y. CoreXY: each belt from the
+  // head to the beam's idler on its motor's side, forward to the corner,
+  // back outside to the motor, across the back, and forward on the other
+  // side to the beam and the head
+  private beltStops(x: number, y: number): [Wrap[], Wrap[]] {
+    const { xl, xr, front, back, r, rb } = BELT, line = y + BELT.y;
+    const loop = (near: number, far: number, s: 1 | -1): Wrap[] => {
+      const t: 1 | -1 = s === 1 ? -1 : 1; // which way round
+      return [
+        { x: x + 5 - s * 16, y: line },
+        { x: near + s * (r + rb), y: line - rb, r: rb, turn: s },
+        { x: near, y: front, r, turn: t },
+        { x: near, y: back, r, turn: t },
+        { x: far, y: back, r, turn: t },
+        { x: far + s * (r - rb), y: line + rb, r: rb, turn: t },
+        { x: x + 5 + s * 16, y: line },
+      ];
+    };
+    return [loop(xl, xr, 1), loop(xr, xl, -1)];
   }
 
   /** Which channels have a spool (an engine that reports no strands: scene.ts setLanes) */
@@ -828,18 +852,9 @@ export class AD5XModel {
     this.pulleys[0].rotation.y = ((x + y) / rd) * Math.PI * 2;
     this.pulleys[1].rotation.y = ((x - y) / rd) * Math.PI * 2;
     for (const s of this.screws) s.rotation.y = (pos[2] / 8) * Math.PI * 2;
-    // CoreXY: each belt from its motor along that side to the front and back
-    // to the beam, across to the head; from there over the other side to the
-    // back and across to the motor
-    const { xl, xr, front, back } = BELT, by = y + ROD.y, [hA, hB] = BELT_H;
-    for (const [k, h, near, far, inN, inF] of [[0, hA, xl, xr, xl + BELT.in, xr - BELT.in], [6, hB, xr, xl, xr - BELT.in, xl + BELT.in]]) {
-      const s = near < far ? 1 : -1;
-      this.run(k, near - s * 6, back, near - s * 6, front, h);
-      this.run(k + 1, near + s * 6, front, near + s * 6, by, h);
-      this.run(k + 2, inN, by - 6, x + 5 - s * 24, by - 6, h);
-      this.run(k + 3, x + 5 + s * 24, by - 6, inF, by - 6, h);
-      this.run(k + 4, far - s * 6, by, far - s * 6, back, h);
-      this.run(k + 5, far, back + 6, near, back + 6, h);
+    if (this.beltAt.x !== x || this.beltAt.y !== y) {
+      this.beltAt.set(x, y);
+      this.beltStops(x, y).forEach((stops, i) => this.belts[i].set(stops, BELT_H[i]));
     }
     const f = printer.filaments ?? null;
     this.hoses(x, y, f);

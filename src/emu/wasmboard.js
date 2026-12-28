@@ -48,6 +48,8 @@ export class WasmBoard {
     this.memo = new Map(); // inputs set, for after a reset
     this.chips = new Map(); // and its chips
     this.resets = 0;     // so far
+    this.driven = new Map(); // outputs not at 0: pin -> its event's type
+    this.owed = []; // events from before a reset, and the outputs it let go
   }
 
   async _boot() {
@@ -102,6 +104,11 @@ export class WasmBoard {
 
   _reset() {
     const at = this.parkNs = this._now();
+    // the fresh instance's outputs are at 0 and it doesn't say so: a
+    // heater that was on goes off here, a direction pin back to low
+    this.owed = this.readEvents();
+    for (const [p, type] of this.driven) this.owed.push([at / 1e9, type, p >> 4, p & 15, 0]);
+    this.driven.clear();
     this.log(`${this.name}: reset`);
     this.resets++;
     this.resetting = (async () => {
@@ -136,7 +143,7 @@ export class WasmBoard {
 
   /** The output events since the last call: [t (s), type, port, pin, value] */
   readEvents(max = Infinity) {
-    const M = this.M, out = [];
+    const M = this.M, out = this.owed.splice(0, max);
     while (out.length < max) {
       const n = M._wasm_events(this.evbuf, Math.min(EVBUF, max - out.length));
       if (!n) break;
@@ -144,8 +151,10 @@ export class WasmBoard {
       for (let i = 0; i < n; i++) {
         const t = (this.offsetNs + (ev[3 * i] / this.freq) * 1e9) / 1e9;
         const pin = ev[3 * i + 1], v = ev[3 * i + 2];
-        if (v >= 0x80000000) out.push([t, EV_PWM, pin >> 4, pin & 15, v - 0x80000000]);
-        else out.push([t, EV_GPIO_LEVEL, pin >> 4, pin & 15, v]);
+        const type = v >= 0x80000000 ? EV_PWM : EV_GPIO_LEVEL, value = type === EV_PWM ? v - 0x80000000 : v;
+        if (value) this.driven.set(pin, type);
+        else this.driven.delete(pin);
+        out.push([t, type, pin >> 4, pin & 15, value]);
       }
     }
     return out;
@@ -224,6 +233,36 @@ export class WasmBoard {
   /** The acceleration an ADXL345 board's chip feels (LSB at full resolution, sim_adxl345.c) */
   setAccel(x, y, z) {
     this.M._wasm_set_accel?.(x, y, z);
+  }
+
+  /** Is the toolhead's LIS2DW sampling? (sim_lis2dw.c) */
+  lisOn() {
+    return !!this.M._wasm_lis_on?.();
+  }
+
+  /** What it felt `age` us ago, in the chip's counts */
+  pushAccel(x, y, z, age) {
+    this.M._wasm_lis_push?.(x, y, z, age);
+  }
+
+  /** A motor's own ripple at one speed (sim_shake.c): [harmonic, direction, knot, Hz, cos, sin (mrad electrical)] */
+  setRipple(ch, [k, dir, i, hz, c, s]) {
+    this.M._wasm_shake_ripple?.(ch, k, dir, i, hz, c / 1000, s / 1000);
+  }
+
+  /** The head on its belts along an axis (0 X, 1 Y): resonance (Hz), damping ratio */
+  setShake(axis, hz, damping) {
+    this.M._wasm_shake_axis?.(axis, hz, damping);
+  }
+
+  /** What the head felt since the last call, a sample per control period: [ax, ay] in mm/s^2 */
+  takeShake() {
+    const M = this.M;
+    if (!M._wasm_shake_read) return [];
+    this.shakeBuf ??= M._malloc(512 * 8);
+    const n = M._wasm_shake_read(this.shakeBuf, 512);
+    const f = new Float32Array(M.HEAPU8.buffer, this.shakeBuf, n * 2);
+    return Array.from({ length: n }, (_, i) => [f[2 * i], f[2 * i + 1]]);
   }
 
   /** Reset the board (its reset line pulled) */

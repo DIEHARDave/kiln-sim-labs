@@ -10,8 +10,7 @@
 #    simulated printer's (src/emu/c5docks.js DOCKS);
 #  - printer.cfg's saved section: a default bed mesh of the simulated plate;
 #  - variables.cfg: each tool's offset as creator5_nozzle_floor saves it
-#    (tool_offset_t<n> = [x, y, z], z the nozzle's drop below the pin: the
-#    simulated tools hang 3 mm below it).
+#    (tool_offset_t<n> = [x, y, z], z the nozzle's drop below the pin).
 #
 # usage: python3 kiln_c5_user.py <klipper/creator5 dir> <c5docks.js> <out dir>
 #
@@ -22,7 +21,13 @@ import re
 import sys
 
 SRC, DOCKS_JS, OUT = sys.argv[1:4]
-NOZZLE_DROP = 3.0
+# each tool's offset from T0 and its nozzle below the pin: the factory's first
+# calibration run on the tested printer (its second run is where the simulated
+# tools are, src/emu/c5sense.js, so a calibration finds a little to correct)
+FACTORY = [(0., 0., 2.866), (-.337, .182, 2.966), (-.175, -.124, 3.014),
+           (-.117, -.272, 2.853)]
+# the bowl's center by the pin (extruder.json's x_station_pos, y_station_pos)
+STATION = (28.067, 213.872)
 
 docks = re.search(r'export const DOCKS = Object\.freeze\(\[(.*?)\]\);',
                   open(DOCKS_JS).read(), re.S).group(1)
@@ -40,6 +45,25 @@ printer = printer.replace(mark, '''\
 [creator5_toolchange]
 enable: True
 dry_run: False
+
+# The alignment bowl under the build plate, on the level board (Kiln's
+# firmware, its frequency counter): as the tested printer's owner set it up
+[mcu levelboard]
+serial: /dev/ttyS7
+baud: 230400
+restart_method: command
+[creator5_tool_align]
+enable: True
+freqcount_mcu: levelboard
+freqcount_mode: frequency
+trigger_delta: 600
+bowl_x: 15.3
+bowl_y: 213.6
+probe_bowl_x: 28.1
+probe_bowl_y: 213.9
+search_radius: 8.5
+bowl_min_z: -2.5
+nozzle_z_min: 0.8
 
 ''' + mark, 1)
 
@@ -87,6 +111,9 @@ lines = ''.join(
     '# the simulated printer\'s dock %d (src/emu/c5docks.js)\n'
     'variable_dock_x_t%d: %s\nvariable_dock_y_t%d: %s\n' % (n, n, x, n, y)
     for n, (x, y) in enumerate(docks))
+lines += ('# the alignment bowl\'s center by the probe pin, the factory\'s calibration\n'
+          'variable_station_x: %s\nvariable_station_y: %s\n' % STATION)
+unit = re.sub(r'^variable_station_[xy]:.*\n', '', unit, flags=re.M)
 unit, count = re.subn(r'^(\[gcode_macro _KILN_UNIT\]\n(?:.*\n)*?)(gcode:)',
                       lambda m: m.group(1) + lines + m.group(2), unit,
                       count=1, flags=re.M)
@@ -94,6 +121,6 @@ assert count == 1
 open(os.path.join(OUT, 'unit.cfg'), 'w').write(unit)
 
 open(os.path.join(OUT, 'variables.cfg'), 'w').write(
-    '[Variables]\n' + ''.join('tool_offset_t%d = [0.0, 0.0, %.1f]\n'
-                              % (n, NOZZLE_DROP) for n in range(4)))
+    '[Variables]\n' + ''.join('tool_offset_t%d = [%.3f, %.3f, %.3f]\n'
+                              % ((n,) + FACTORY[n]) for n in range(4)))
 print('printer.cfg, unit.cfg, variables.cfg in', OUT)

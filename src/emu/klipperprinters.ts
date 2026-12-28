@@ -15,6 +15,7 @@ import c5MainWasm from '../mcu/wasm/main.wasm?url';
 import c5FocWasm from '../mcu/wasm/main-foc.wasm?url';
 import c5EboardWasm from '../mcu/wasm/eboard.wasm?url';
 import c5HeaterWasm from '../mcu/wasm/heater.wasm?url';
+import c5LevelWasm from '../mcu/wasm/level.wasm?url';
 import adZip from '../kiln/klippy-ad5x.zip?url';
 import adMainWasm from '../mcu/wasm/ad5x-main.wasm?url';
 import adEboardWasm from '../mcu/wasm/ad5x-eboard.wasm?url';
@@ -57,6 +58,8 @@ export interface World {
   set?(change: Record<string, unknown>): void;
   /** what a power cut leaves as it is, for the next start's `kept` */
   keep?(): unknown;
+  /** the build plate on or off the bed (the Creator 5's bowl is under it) */
+  setPlate?(on: boolean): void;
 }
 
 export interface KlipperPrinterSetup {
@@ -87,16 +90,18 @@ const creator5pro: KlipperPrinterSetup = {
       : { name: 'main', path: '/dev/ttyS2', load: () => import('../mcu/wasm/main.mjs'), wasm: c5MainWasm, dict: () => import('../mcu/wasm/main.dict?raw') },
     { name: 'eboard', path: '/dev/ttyS5', load: () => import('../mcu/wasm/eboard.mjs'), wasm: c5EboardWasm, dict: () => import('../mcu/wasm/eboard.dict?raw') },
     { name: 'heater', path: '/dev/ttyS4', load: () => import('../mcu/wasm/heater.mjs'), wasm: c5HeaterWasm, dict: () => import('../mcu/wasm/heater.dict?raw') },
+    { name: 'level', path: '/dev/ttyS7', load: () => import('../mcu/wasm/level.mjs'), wasm: c5LevelWasm, dict: () => import('../mcu/wasm/level.dict?raw') },
   ],
-  async world([main, eboard, heater], plantModel) {
+  async world([main, eboard, heater, level], plantModel) {
     const [{ C5World }, { C5Thermal }] = await Promise.all([import('./world.js'), import('./thermal.js')]);
     main.setPlantModel(plantModel);
-    const w = new C5World({ main, eboard, heater, thermal: new C5Thermal({ heater, main }), probe: true, forward: true, path: true });
+    const w = new C5World({ main, eboard, heater, level, thermal: new C5Thermal({ heater, main }), probe: true, forward: true, path: true });
     return {
       world: {
         update: () => w.update(), position: () => w.position(), takePath: () => w.takePath(),
         recentMotion: (s) => w.recentMotion(s), log: w.log,
         angles: () => main.motorAngles(), events: () => w.takeEboardEvents(), tool: () => w.heldTool(),
+        setPlate: (on) => w.setPlate(on),
       },
     };
   },
@@ -125,8 +130,8 @@ const ad5x: KlipperPrinterSetup = {
 };
 
 // The Sovol M1D on Sovol's own Klipper: nothing of it is in this repository
-// or on kilnos.org. py/m1d/stage_m1d.sh makes public/m1d/ from a backup of
-// the owner's printer, so its files are fetched by name, not imported. Its
+// or on kilnos.org. py/m1d/stage_m1d.sh makes public/m1d/ from the
+// owner's printer, so its files are fetched by name, not imported. Its
 // seven boards are three builds, on a CAN bus
 const M1D_FILES = new URL(`${import.meta.env.BASE_URL}m1d/`, self.location.origin).href;
 const m1d: KlipperPrinterSetup = {
@@ -139,7 +144,7 @@ const m1d: KlipperPrinterSetup = {
     const r = await fetch(`${M1D_FILES}BUILD.txt`, { cache: 'no-store' }).catch(() => null);
     if (r?.ok && (await r.text()).startsWith('m1d-')) return null;
     return "the M1D runs Sovol's own Klipper, which the simulator doesn't come with. "
-      + 'py/m1d/stage_m1d.sh takes it from a backup of your printer (README.md, "The Sovol M1D")';
+      + 'py/m1d/save_m1d.sh and py/m1d/stage_m1d.sh take it from your printer (README.md, "The Sovol M1D")';
   },
   boards: () => M1D_BOARDS.map(({ name, build, uuid }) => ({
     name, uuid,

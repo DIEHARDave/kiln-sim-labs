@@ -220,15 +220,37 @@ gpio_adc_setup(uint8_t pin)
         shutdown("Not a valid ADC pin");
     return (struct gpio_adc){ .pin = pin };
 }
+// debug_read and debug_write's memory (mcu/build.sh names this for
+// debugcmds.c): the chip's own addresses don't exist here. What klippy reads
+// is the GD32H757's factory calibration of its temperature sensor
+// (temperature_mcu): the ADC's counts at 25 C and -40 C, values of ours
+// (src/emu/thermal.js sets ADC_TEMPERATURE by them). The rest reads 0
+void *
+wasm_debug_ptr(uint32_t addr)
+{
+    static uint16_t factory[2];
+    static uint32_t none;
+    factory[0] = 993;
+    factory[1] = 799;
+    none = 0;
+    if (addr == 0x1FF0F7C0 || addr == 0x1FF0F7C2)
+        return &factory[(addr - 0x1FF0F7C0) / 2];
+    return &none;
+}
+
 uint32_t gpio_adc_sample(struct gpio_adc g) { (void)g; return 0; }
 uint16_t gpio_adc_read(struct gpio_adc g) { return adc_value[g.pin]; }
 void gpio_adc_cancel_sample(struct gpio_adc g) { (void)g; }
 
 // SPI and I2C: no devices, reads return zeros; on a board that is an
-// ADXL345 (SIM_ADXL345, sim_adxl345.c) its SPI bus has the chip, and
-// on one with an LDC1612 (SIM_LDC1612, sim_ldc1612.c) its I2C bus
+// ADXL345 (SIM_ADXL345, sim_adxl345.c) its SPI bus has the chip, on the
+// Creator 5's toolhead board its LIS2DW (SIM_LIS2DW, sim_lis2dw.c); on one
+// with an LDC1612 (SIM_LDC1612, sim_ldc1612.c) its I2C bus has that
 #if CONFIG_SIM_ADXL345
 #include "sim_adxl345.h"
+#endif
+#if CONFIG_SIM_LIS2DW
+#include "sim_lis2dw.h"
 #endif
 struct spi_config
 spi_setup(uint32_t bus, uint8_t mode, uint32_t rate)
@@ -243,6 +265,9 @@ spi_transfer(struct spi_config config, uint8_t receive_data, uint8_t len, uint8_
     (void)config;
 #if CONFIG_SIM_ADXL345
     adxl345_spi(receive_data, len, data);
+    return;
+#elif CONFIG_SIM_LIS2DW
+    lis2dw_spi(receive_data, len, data);
     return;
 #endif
     if (receive_data)

@@ -18,6 +18,7 @@ src-$(CONFIG_SIM_FREQCOUNT) += simulator/freqcount.c
 src-$(CONFIG_SIM_ADXL345) += simulator/sim_adxl345.c
 src-$(CONFIG_SIM_LDC1612) += simulator/sim_ldc1612.c
 src-$(CONFIG_SIM_LIS2DW_SW) += simulator/sim_lis2dw_sw.c
+src-$(CONFIG_SIM_LIS2DW) += simulator/sim_lis2dw.c
 
 # Kiln's step glue, as the GD32H7 build has it (mcu/build.sh links its
 # sources into src/stepglue/), on simulated power stages (c5_motor.c). Its
@@ -28,6 +29,6 @@ ifeq ($(CONFIG_SIM_C5_MOTORS),y)
 CFLAGS += -Isrc/stepglue -DSTEPGLUE_VPIN_BASE=192 -DSTEPGLUE_STAGEC=1
 CFLAGS_klipper.elf += -lm
 dirs-y += src/stepglue
-src-y += simulator/c5_motor.c
+src-y += simulator/c5_motor.c simulator/sim_shake.c
 src-y += stepglue/stepglue.c stepglue/stepglue_klipper.c stepglue/stagec.c
 endif

@@ -16,14 +16,17 @@ import type { M1dPath } from './m1dfollow';
 import { DEVICES, type KlipperPrinter } from './device.ts';
 import { MoonShim } from './moonshim';
 import { MoonStore, type StoreFS } from './moonstore.ts';
+import { NOZZLE_FILE, nozzleConfig } from './nozzle.js';
 import { readDisk, writeDisk, type DiskFiles } from './disk';
 
 export type ToKlipper =
-  | { kind: 'start'; printer: KlipperPrinter; pyodide: string; speed: number; motors: 'demo' | 'foc'; plantModel?: boolean; disk?: DiskFiles }
+  | { kind: 'start'; printer: KlipperPrinter; pyodide: string; speed: number; motors: 'demo' | 'foc'; plantModel?: boolean; nozzle?: number | null; disk?: DiskFiles }
   | { kind: 'gcode'; line: string }
   | { kind: 'file'; name: string; text: string }
   | { kind: 'speed'; speed: number }
   | { kind: 'pause'; paused: boolean }
+  // the build plate on the bed or taken off, by hand
+  | { kind: 'plate'; on: boolean }
   // the printer host klippy's work is charged as (null: none)
   | { kind: 'host'; host: string | null }
   // the plug pulled: the disk as it is, and nothing more runs
@@ -68,6 +71,7 @@ let world: World | null = null;
 const post = (m: FromKlipper) => (self as unknown as Worker).postMessage(m);
 let host: { gcode(l: string): void; run(c: string): Promise<unknown>; api(m: unknown): void; setChargeHost(h: string | null): void } | null = null;
 const pending: string[] = [];
+let plate = true, setPlate: ((on: boolean) => void) | null = null;
 let recentMotion: ((seconds: number) => number[][]) | null = null;
 let speed = 1; // printer seconds per wall second, at most
 let paused = false; // the simulation held: klippy waits, so the boards do
@@ -208,6 +212,7 @@ async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
   await py.loadPackage(['cffi', 'jinja2', ...(printer.packages ?? [])]);
   py.unpackArchive(await (await fetch(printer.zip)).arrayBuffer(), 'zip', { extractDir: '/' });
   pyFS = py.FS;
+  if (m.nozzle) py.FS.writeFile(NOZZLE_FILE, nozzleConfig(m.nozzle));
   // back on after a power cut: the disk as the plug left it
   if (m.disk) writeDisk(py.FS, m.disk);
   for (const f of pendingFiles.splice(0)) writeFile(f.name, f.text);
@@ -217,6 +222,8 @@ async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
   const made = await printer.world(boards.map((b) => b.board), !!m.plantModel, kept);
   const w = (world = made.world);
   recentMotion = (seconds) => w.recentMotion(seconds);
+  setPlate = w.setPlate ?? null;
+  setPlate?.(plate);
   let posted = 0;
   const postWorld = () => {
     posted = performance.now();
@@ -293,6 +300,9 @@ self.onmessage = (e: MessageEvent<ToKlipper>) => {
     if (main) base = { wall: performance.now(), emu: main.parkTime() / 1e9 };
   } else if (m.kind === 'pause') {
     paused = m.paused;
+  } else if (m.kind === 'plate') {
+    plate = m.on;
+    setPlate?.(plate);
   } else if (m.kind === 'host') {
     chargeHost = m.host;
     host?.setChargeHost(chargeHost);

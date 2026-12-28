@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Creator 5 Pro in Node: Klipper's own MCU code in WebAssembly (the
-// three boards, src/mcu/wasm/ from mcu/build.sh) under Kiln OS's klippy
+// four boards, src/mcu/wasm/ from mcu/build.sh) under Kiln OS's klippy
 // and config (Pyodide, src/kiln/klippy.zip from py/stage_kiln.sh), in
 // lockstep, with the world (motion, switches, probe) and the heaters.
 // Node only (it reads the files from disk); needs --experimental-wasm-jspi.
@@ -27,9 +27,10 @@ const W = path.join(SIM, 'src/mcu/wasm');
  * @param {'demo'|'foc'} [o.motors]  the main board: Kiln's glue on ideal motors (demo, the default)
  *   or SimpleFOC and stage C on a motor plant (foc)
  * @param {boolean} [o.model]  foc on Kiln's own motor model (slow) instead of the fast plant
+ * @param {object} [o.faults]  C5World's
  * @param {(msg: object) => void} [o.onApi]  Klipper's API server's messages (printer.host.api sends)
  */
-export async function startPrinter({ log = () => {}, onResponse = () => {}, motors = 'demo', model = false, onApi } = {}) {
+export async function startPrinter({ log = () => {}, onResponse = () => {}, motors = 'demo', model = false, onApi, faults } = {}) {
   if (model) motors = 'foc';
   const board = async (name, file = name) => WasmBoard.create({
     name,
@@ -38,19 +39,19 @@ export async function startPrinter({ log = () => {}, onResponse = () => {}, moto
     module: await WebAssembly.compile(fs.readFileSync(path.join(W, `${file}.wasm`))),
     log: (s) => log(`[${name}] ${s}`),
   });
-  const main = await board('main', motors === 'foc' ? 'main-foc' : 'main'), eboard = await board('eboard'), heater = await board('heater');
+  const main = await board('main', motors === 'foc' ? 'main-foc' : 'main'), eboard = await board('eboard'), heater = await board('heater'), level = await board('level');
   main.setPlantModel(model);
   const py = await loadPyodide({ stdout: (s) => !s.startsWith('Stats') && log(`[klippy] ${s}`) });
   await py.loadPackage(['cffi', 'jinja2']);
   py.unpackArchive(new Uint8Array(fs.readFileSync(path.join(SIM, 'src/kiln/klippy.zip'))), 'zip', { extractDir: '/' });
   const thermal = new C5Thermal({ heater, main });
-  const world = new C5World({ main, eboard, heater, thermal, probe: true, path: true });
+  const world = new C5World({ main, eboard, heater, level, faults, thermal, probe: true, path: true });
 
   let ready, pending = null;
   const isReady = new Promise((r) => { ready = r; });
   const host = await setupKlippyHost({
     py, files: {}, world, onApi,
-    boards: [{ board: main, path: '/dev/ttyS2' }, { board: eboard, path: '/dev/ttyS5' }, { board: heater, path: '/dev/ttyS4' }],
+    boards: [{ board: main, path: '/dev/ttyS2' }, { board: eboard, path: '/dev/ttyS5' }, { board: heater, path: '/dev/ttyS4' }, { board: level, path: '/dev/ttyS7' }],
     onResponse: (s) => {
       onResponse(s);
       if (s.includes('Klipper state: Ready')) ready();
@@ -62,7 +63,7 @@ export async function startPrinter({ log = () => {}, onResponse = () => {}, moto
   const now = () => main.parkTime() / 1e9;
   const until = (t) => new Promise((r) => { const i = setInterval(() => { if (now() >= t) { clearInterval(i); r(); } }, 5); });
   const printer = {
-    host, world, thermal, boards: { main, eboard, heater }, py,
+    host, world, thermal, boards: { main, eboard, heater, level }, py,
     /** printer time, s */
     now,
     /** wait for `s` seconds of printer time */

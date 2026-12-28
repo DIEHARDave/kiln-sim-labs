@@ -25,8 +25,10 @@
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BOWL } from '../emu/c5sense.js';
 import { DIM, DOCKS, TOOL_FRONT } from '../emu/c5docks.js';
 import type { PrinterProfile } from '../sim/profiles';
+import { Belt, type Wrap } from './belt';
 import { cableCurve, type Vec } from './cable';
 
 const D = DIM;
@@ -38,23 +40,35 @@ const DOCK_PIN_H = [62, 72];
 // D.pinLength, the longer
 const DOCK_PIN_L = [D.pinLength, 18];
 // the gantry at each end, measured in from the door's (front) and the
-// window's (back) glass (photos with a ruler from underneath, 12-19): each
-// motor's belt leaves along one side of its pulley and comes back along the
-// other, so two runs: the outer one about 10 mm in, the inner one about
-// 32; the smooth rod between them, about 18 (17 and 19 in two shots), at
-// the rail's height; the beam's end pulleys, one above the other, about 23
-// and 48 in. The frame top reaches about 30 mm in over them (top-down
-// photos: the band 34 mm deep from the outside face)
+// window's (back) glass (photos with a ruler from underneath, 12-19): the
+// belts run about 10 mm in and 35 in; the smooth rod between them, about 18
+// (17 and 19 in two shots), at the rail's height; the beam's end pulleys,
+// one above the other, about 23 and 48 in. The frame top reaches about 30 mm
+// in over them (top-down photos: the band 34 mm deep from the outside face)
 const BELT_OUT = 10;
-const BELT_INNER = 32;
 const ROD_IN = [18, 18];
 const RIM_IN = [30, 30];
 const BEAM_PULLEY_IN = [23, 48];
-// the two belts also run along opposite sides of the beam, their end
-// pulleys offset in X as well, so neither belt touches the other's pulley
-// (the owner; photo from underneath: about 25 mm apart in X): belt A on the
-// -X side, belt B on the +X side (which way round is a guess)
-const BELT_DX = { A: -12, B: 12 };
+// Both belts run under the beam on one line, one above the other, between
+// the two end pulleys, which are offset in X as well so that neither belt
+// touches the other's (the owner; photos from underneath: about 25 mm
+// apart). So a pulley's radius to the belt's middle is half of that, which
+// fits the runs too: 23 and 48 in, less 12.5
+const BEAM_PULLEY_R = 12.5;
+// The long way back from a motor to the left idlers is on the outer line as
+// well (the photos), drawn just outside the other run. How the belt gets
+// around the motor's pulley (20 teeth) isn't in a photo: a guide wheel in
+// front of it is a guess
+const BELT_BACK = 7.5;
+const MOTOR_R = 40.318 / (2 * Math.PI);
+const IDLER_R = 5;
+const GUIDE_R = 4.2;
+const GUIDE_DX = 15; // from the motor's shaft
+const BELT = { h: 9, t: 1.5 };
+// The clamps in the carriage, from the head's middle in Y (each belt's
+// front and back one): the only places, within a few mm, where neither belt
+// is pulled past a beam pulley over the whole travel (260 mm)
+const CLAMP = { A: [18, 39], B: [-7, 14] };
 const DOCK_SENSOR_H = 55; // the dock's tool-present sensor (the owner); the tool's disc faces it
 const DOCK_FAN_H = 35; // the nozzle fan's cutout in the dock, the intake on the tool's back
 // The cables (the owner's photos, 12-20): each tool has a bundle of two 5 mm
@@ -291,6 +305,8 @@ export class Creator5Model {
   beam = new THREE.Group();
   head = new THREE.Group();
   bedHeat: THREE.MeshStandardMaterial;
+  private sheet!: THREE.Mesh;
+  private bowl!: THREE.Group;
   nozzleTip: THREE.MeshStandardMaterial;
   fanBlades!: THREE.Group;
   screenFace: THREE.Mesh | null = null; // the touchscreen's picture
@@ -307,7 +323,8 @@ export class Creator5Model {
   private lamp!: THREE.PointLight;
   private lightLevel = -1;
   private pulleys: THREE.Group[] = [];
-  private belts: THREE.Mesh[] = [];
+  private belts: Belt[] = [];
+  private beltAt = new THREE.Vector2(NaN, NaN);
   private chain!: THREE.InstancedMesh;
   private activeTube!: THREE.Mesh;
   private activePtfe!: THREE.Mesh;
@@ -371,8 +388,6 @@ export class Creator5Model {
   private xi: number; // the idlers' X (left end)
   private yl: number; // the belts' outer runs along X: front and back
   private yr: number;
-  private ylI: number; // and their inner runs
-  private yrI: number;
   private zCols: [number, number, number][]; // X, the screw's Y, the rod's Y offset
   private chainAt = { x: 0, y: 0, h0: 0, r: 11, len: 300, pitch: 9 };
 
@@ -417,13 +432,12 @@ export class Creator5Model {
     // photos with a ruler: the pulley about 20 mm in from the back glass);
     // the idlers at the left end
     this.xm = D.stepX + 23;
-    this.xi = this.X0 + 25;
+    // as far left as they go: the beam's pulleys come up to them
+    this.xi = this.X0 + 8;
     // the belts' runs, close to the door's and the window's glass (the
-    // user: farther out than 18 mm; BELT_OUT, BELT_INNER)
+    // user: farther out than 18 mm; BELT_OUT)
     this.yl = this.Yf + BELT_OUT;
     this.yr = this.Yb - BELT_OUT;
-    this.ylI = this.Yf + BELT_INNER;
-    this.yrI = this.Yb - BELT_INNER;
     // the Z columns: two against the left wall, one between the bed and the
     // docks (photos: a lead screw and a smooth rod in a channel each). On
     // the left the rod is behind the screw; on the dock side it is on the
@@ -897,6 +911,39 @@ export class Creator5Model {
     const surf = new THREE.Mesh(sg, this.bedHeat);
     surf.position.y = -1.5;
     this.bed.add(surf);
+    this.sheet = surf;
+    this.bowl = this.buildBowl();
+    this.bowl.visible = false;
+    this.bed.add(this.bowl);
+  }
+
+  // The tool alignment bowl under the sheet: a metal cup in a cutout of the
+  // bed (where and how large: c5sense.js). Drawn on the carrier, seen with
+  // the sheet off
+  private buildBowl(): THREE.Group {
+    const g = new THREE.Group();
+    const [x, y] = BOWL.nozzle;
+    const top = -1.5;
+    const flat = (geo: THREE.BufferGeometry, m: THREE.Material, h: number) => {
+      const o = new THREE.Mesh(geo.rotateX(-Math.PI / 2), m);
+      o.position.set(x, h, -y);
+      g.add(o);
+    };
+    const metal = mat(0xc9a86a, { metalness: 0.8, roughness: 0.35, side: THREE.DoubleSide });
+    flat(new THREE.CircleGeometry(BOWL.cutout, 48), mat(0x0b0c0e, { roughness: 1 }), top + 0.15);
+    for (const a of [Math.PI / 4, -Math.PI / 4]) // the sprung cross it stands on
+      flat(new THREE.PlaneGeometry(2 * BOWL.cutout, 3).rotateZ(a), metal, top + 0.25);
+    flat(new THREE.CircleGeometry(BOWL.rim, 48), metal, top + 0.35);
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(BOWL.rim, BOWL.rim, BOWL.wall, 48, 1, true), metal);
+    wall.position.set(x, top + 0.35 + BOWL.wall / 2, -y);
+    g.add(wall);
+    return g;
+  }
+
+  /** The build plate: the sheet on the bed, or taken off (the bowl shows) */
+  setPlate(on: boolean): void {
+    this.sheet.visible = on;
+    this.bowl.visible = !on;
   }
 
   // The Z columns: a dark channel, the lead screw (threaded), the smooth
@@ -979,26 +1026,35 @@ export class Creator5Model {
     // plate behind the shrouds, the shafts down through it to the pulleys;
     // stacked idlers at the left ones
     const mh = this.nozzleY - D.drop + 88 + 3; // the top plate's top (buildDocks)
-    // (each motor's pulley between its belt's two runs, the motor flush
-    // with the glass inside the case)
-    for (const Y0 of [yl, yr]) {
-      const Y = Y0 + (Y0 === yl ? 1 : -1) * (BELT_INNER - BELT_OUT) / 2;
-      b.box(M.black, xm - 21, xm + 21, Y - 21, Y + 21, mh, mh + 40);
-      b.box(M.bodyDark, xm - 22, xm + 22, Y - 22, Y + 22, mh + 40, mh + 44);
-      b.cyl(M.silver, 2.5, xm, Y, Math.min(hA, hB) - 6, mh, 10); // the shaft
-      const Yi = Y0 === yl ? this.ylI : this.yrI; // the idlers on the inner runs
-      b.box(M.alu, xi - 12, xi + 12, Yi - 12, Yi + 12, hA + 7, hA + 10); // the bracket
-      b.box(M.alu, xi - 12, xi + 12, Yi - 12, Yi + 12, hB - 10, hB - 7);
-      b.cyl(M.silver, 2.5, xi, Yi, hB - 10, hA + 10, 10);
-      for (const h of [hA, hB]) {
-        b.cyl(M.silver, 6, xi, Yi, h - 5, h + 5, 18);
-        for (const f of [-5.5, 5.5]) b.cyl(M.silver, 8, xi, Yi, h + f - 0.5, h + f + 0.5, 18);
+    // (the motor flush with the glass inside the case)
+    const wheel = (r: number, x: number, Y: number, h: number): void => {
+      b.cyl(M.silver, r - BELT.t / 2, x, Y, h - 5, h + 5, 18);
+      for (const f of [-5.5, 5.5]) b.cyl(M.silver, r + 1.5, x, Y, h + f - 0.5, h + f + 0.5, 18);
+    };
+    for (const front of [true, false]) {
+      const at = (d: number): number => (front ? this.Yf + d : this.Yb - d); // d mm in from the glass
+      const Ym = at(BELT_BACK + MOTOR_R), Yb0 = at(21);
+      const [hm, hi] = front ? [hB, hA] : [hA, hB]; // this end's motor's belt, the other one
+      b.box(M.black, xm - 21, xm + 21, Yb0 - 21, Yb0 + 21, mh, mh + 40);
+      b.box(M.bodyDark, xm - 22, xm + 22, Yb0 - 22, Yb0 + 22, mh + 40, mh + 44);
+      b.cyl(M.silver, 2.5, xm, Ym, Math.min(hA, hB) - 6, mh, 10); // the shaft
+      const Yg = at(BEAM_PULLEY_IN[0] - BEAM_PULLEY_R + GUIDE_R);
+      wheel(GUIDE_R, xm - GUIDE_DX, Yg, hm);
+      b.cyl(M.silver, 1.5, xm - GUIDE_DX, Yg, hm - 6, mh, 10);
+      // the left corner's two idlers, one to a belt, in one bracket
+      const Y1 = at(BELT_BACK + IDLER_R), Y2 = at(BEAM_PULLEY_IN[1] - BEAM_PULLEY_R + IDLER_R);
+      const Ya = Math.min(Y1, Y2) - 10, Yz = Math.max(Y1, Y2) + 10;
+      b.box(M.alu, xi - 8, xi + 10, Ya, Yz, hA + 7, hA + 10);
+      b.box(M.alu, xi - 8, xi + 10, Ya, Yz, hB - 10, hB - 7);
+      for (const [Y, h] of [[Y1, hm], [Y2, hi]]) {
+        wheel(IDLER_R, xi, Y, h);
+        b.cyl(M.silver, 2.5, xi, Y, hB - 10, hA + 10, 10);
       }
     }
     b.into(this.root);
-    for (const [Y, h] of [[yr, hA], [yl, hB]] as const) {
+    for (const [Y, h] of [[this.Yb - BELT_BACK - MOTOR_R, hA], [this.Yf + BELT_BACK + MOTOR_R, hB]] as const) {
       const pulley = new THREE.Group();
-      pulley.add(new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 10, 20), M.silver));
+      pulley.add(new THREE.Mesh(new THREE.CylinderGeometry(MOTOR_R - BELT.t / 2, MOTOR_R - BELT.t / 2, 10, 20), M.silver));
       for (const f of [-5.5, 5.5]) {
         const fl = new THREE.Mesh(new THREE.CylinderGeometry(9, 9, 1, 20), M.silver);
         fl.position.y = f;
@@ -1007,7 +1063,7 @@ export class Creator5Model {
       const mark = new THREE.Mesh(new THREE.BoxGeometry(2, 11, 4), mat(C.accent, { emissive: new THREE.Color(C.accent), emissiveIntensity: 0.6 }));
       mark.position.z = 6;
       pulley.add(mark);
-      pulley.position.set(xm, h, -(Y + ((Y === yl ? 1 : -1) * (BELT_INNER - BELT_OUT)) / 2));
+      pulley.position.set(xm, h, -Y);
       this.root.add(pulley);
       this.pulleys.push(pulley);
     }
@@ -1034,27 +1090,24 @@ export class Creator5Model {
       bb.cylX(M.silver, 6.5, -14, 14, Y, railY + 8, 16); // its bushing around the rod
     }
     // the end pulleys, offset: the outer run's (the upper belt at the
-    // back, the lower at the front) nearer the glass than the inner run's
+    // back, the lower at the front) nearer the glass and toward the motors,
+    // the inner run's toward the idlers, the belts' line between them
     // (photos from underneath, BEAM_PULLEY_IN)
     for (const [Y, h] of [
       [this.Yb - BEAM_PULLEY_IN[0], hA], [this.Yb - BEAM_PULLEY_IN[1], hB],
       [this.Yf + BEAM_PULLEY_IN[0], hB], [this.Yf + BEAM_PULLEY_IN[1], hA],
     ] as const) {
-      const px = h === hA ? BELT_DX.A : BELT_DX.B;
-      bb.cyl(M.silver, 2, px, Y, h - 7, railY - 12, 10);
-      bb.cyl(M.silver, 9, px, Y, h - 5, h + 5, 18);
-      for (const f of [-5.5, 5.5]) bb.cyl(M.silver, 11, px, Y, h + f - 0.5, h + f + 0.5, 20);
+      const outer = Math.min(Y - this.Yf, this.Yb - Y) < 30;
+      const px = outer ? BEAM_PULLEY_R : -BEAM_PULLEY_R;
+      bb.cyl(M.silver, 4, px, Y, h - 7, railY - 12, 12);
+      bb.cyl(M.silver, BEAM_PULLEY_R - BELT.t / 2, px, Y, h - 5, h + 5, 28);
+      for (const f of [-5.5, 5.5]) bb.cyl(M.silver, BEAM_PULLEY_R, px, Y, h + f - 0.5, h + f + 0.5, 28);
     }
     bb.into(this.beam);
-    // belts: textured boxes positioned every frame
-    const teeth = toothTexture();
-    const geom = new THREE.BoxGeometry(1, 1, 1);
-    for (let i = 0; i < 12; i++) {
-      const map = teeth.clone();
-      map.needsUpdate = true;
-      const m = new THREE.Mesh(geom, mat(C.belt, { roughness: 0.85, metalness: 0, map }));
-      this.belts.push(m);
-      this.root.add(m);
+    const beltM = mat(C.belt, { roughness: 0.85, metalness: 0, map: toothTexture() });
+    for (let i = 0; i < 2; i++) {
+      this.belts.push(new Belt(BELT.h, BELT.t, beltM));
+      this.root.add(this.belts[i].mesh);
     }
   }
 
@@ -1458,7 +1511,7 @@ export class Creator5Model {
     const wb = this.halfWidthAt(this.BEAM_DX);
     for (const s of [-1, 1]) for (const h of [this.hA, this.hB]) {
       const hh = h - this.nozzleY;
-      const cx = this.BEAM_DX + (h === this.hA ? BELT_DX.A : BELT_DX.B);
+      const cx = this.BEAM_DX; // the belts' line
       b.box(M.black, cx - 6, cx + 6, s * (wb - 1), s * (wb + 4), hh - 6, hh + 6);
     }
     b.into(carriage);
@@ -1729,16 +1782,26 @@ export class Creator5Model {
     b.into(this.root);
   }
 
-  // Positions belt run i between two points at height h, along X or Y: a
-  // band 9 mm tall, its teeth every 2 mm
-  private seg(i: number, ax: number, ay: number, bx: number, by: number, h: number): void {
-    const m = this.belts[i];
-    const len = Math.max(Math.abs(bx - ax), Math.abs(by - ay), 1.5);
-    m.position.set((ax + bx) / 2, h, -(ay + by) / 2);
-    const alongX = Math.abs(bx - ax) >= Math.abs(by - ay);
-    m.scale.set(alongX ? len : 1.5, 9, alongX ? 1.5 : len);
-    const map = (m.material as THREE.MeshStandardMaterial).map;
-    if (map) map.repeat.set(len / 2, 1);
+  // The belts' pulleys with the beam's line at bx and the head at y. Belt A:
+  // from the head's back clamp to the beam's outer pulley, to the back
+  // motor, all the way back to the left idlers, to the front, and by the
+  // beam's inner pulley to the head's front clamp. Belt B the same way
+  // round from the front
+  private beltStops(bx: number, y: number): [Wrap[], Wrap[]] {
+    const { xm, xi } = this, R = BEAM_PULLEY_R;
+    const [out, inn] = BEAM_PULLEY_IN;
+    const loop = (at: (d: number) => number, far: (d: number) => number, s: 1 | -1, from: number, to: number): Wrap[] => [
+      { x: bx, y: y + from },
+      { x: bx + R, y: at(out), r: R, turn: s === 1 ? -1 : 1 },
+      { x: xm - GUIDE_DX, y: at(out - R + GUIDE_R), r: GUIDE_R, turn: s === 1 ? -1 : 1 },
+      { x: xm, y: at(BELT_BACK + MOTOR_R), r: MOTOR_R, turn: s },
+      { x: xi, y: at(BELT_BACK + IDLER_R), r: IDLER_R, turn: s },
+      { x: xi, y: far(inn - R + IDLER_R), r: IDLER_R, turn: s },
+      { x: bx - R, y: far(inn), r: R, turn: s },
+      { x: bx, y: y + to },
+    ];
+    const back = (d: number): number => this.Yb - d, front = (d: number): number => this.Yf + d;
+    return [loop(back, front, 1, CLAMP.A[1], CLAMP.A[0]), loop(front, back, -1, CLAMP.B[0], CLAMP.B[1])];
   }
 
   update(pos: ArrayLike<number>, dt: number, printer: { profile: PrinterProfile; printState?: string; activeTool?: unknown; chamberLight?: number | null }): void {
@@ -1750,25 +1813,11 @@ export class Creator5Model {
     // CoreXY: A = X + Y, B = X - Y
     const rd = printer.profile.rotationDistance.ab;
     this.pulleys[0].rotation.y = ((x + y) / rd) * Math.PI * 2;
-    this.pulleys[1].rotation.y = ((x - y) / rd) * Math.PI * 2;
-    // belt A from the back right motor, belt B from the front right one,
-    // each along its side to the beam, along the beam to the carriage, and
-    // back around the left end's idlers; one above the other
-    const { hA, hB, xm, xi, yl, yr, ylI, yrI } = this;
-    const w = this.halfWidthAt(this.BEAM_DX) + 4;
-    const ax = bx + BELT_DX.A, bB = bx + BELT_DX.B; // each belt along its side of the beam
-    this.seg(0, xm, yr, ax, yr, hA);
-    this.seg(1, ax, yr, ax, y + w, hA);
-    this.seg(2, ax, y - w, ax, ylI, hA);
-    this.seg(3, ax, ylI, xi, ylI, hA);
-    this.seg(4, xi, ylI, xi, yrI, hA);
-    this.seg(5, xi, yrI, xm, yrI, hA);
-    this.seg(6, xm, yl, bB, yl, hB);
-    this.seg(7, bB, yl, bB, y - w, hB);
-    this.seg(8, bB, y + w, bB, yrI, hB);
-    this.seg(9, bB, yrI, xi, yrI, hB);
-    this.seg(10, xi, yrI, xi, ylI, hB);
-    this.seg(11, xi, ylI, xm, ylI, hB);
+    this.pulleys[1].rotation.y = ((y - x) / rd) * Math.PI * 2; // its belt goes the other way round
+    if (this.beltAt.x !== x || this.beltAt.y !== y) {
+      this.beltAt.set(x, y);
+      this.beltStops(bx, y).forEach((stops, i) => this.belts[i].set(stops, i ? this.hB : this.hA));
+    }
     this.updateChain(this.nozzleY - pos[2]);
     // the active tool's dock stands empty (-1: none on the carriage)
     const t = typeof printer.activeTool === 'number' ? Math.max(-1, Math.min(3, printer.activeTool)) : 0;

@@ -11,6 +11,7 @@
 import { EV_GPIO_LEVEL } from './wasmboard.js';
 
 const AMBIENT_C = 25;
+const BOARD_C = 39; // the real one idle (Kiln's docs/creator5/klipper.md)
 const STEP_S = 0.05; // integration step (the fastest time constant is seconds)
 
 // Klipper's "Generic 3950" (klippy/extras/temperature_sensors.cfg): a
@@ -99,7 +100,11 @@ export class C5Thermal {
     this.power = { ...pin('PA3'), level: 0 }; // [output_pin hotend_power]
     this.bed = { node: new Node2(BED), heater: pin('PD2'), sensor: pin('PC3'), level: 0 };
     this.chamber = pin('PC1');
+    /** The main board chip's temperature (C), its ADC_TEMPERATURE */
+    this.boardC = BOARD_C;
     this.t = { heater: 0, main: 0 };
+    /** Faults to test with, each a list of hotends (0-3) or 'bed' (world.js) */
+    this.faults = {};
     this.events = { heater: [], main: [] }; // the boards' other events, for whoever wants them
     this._sensors();
   }
@@ -109,10 +114,25 @@ export class C5Thermal {
     return { hotends: this.hotends.map((h) => h.node.temp), bed: this.bed.node.temp };
   }
 
+  // What the ADC sees of a heater's thermistor: open (a broken wire: the
+  // pull-up alone), or loose (out of its block: it reads the air)
+  _level(id, node) {
+    if (this.faults.sensorOpen?.includes(id) || this.faults.nozzleOut?.includes(id)) return 65535;
+    return ntcLevel(this.faults.sensorLoose?.includes(id) ? AMBIENT_C : node.temp);
+  }
+
+  // Does the heater get power: its pin, but for a dead one or a stuck switch
+  _on(id, level) {
+    if (this.faults.heaterDead?.includes(id) || this.faults.nozzleOut?.includes(id)) return false;
+    return level === 1 || !!this.faults.heaterStuck?.includes(id);
+  }
+
   _sensors() {
-    for (const h of this.hotends) this.heater.setAnalog(h.sensor.port, h.sensor.pin, ntcLevel(h.node.temp));
-    this.main.setAnalog(this.bed.sensor.port, this.bed.sensor.pin, ntcLevel(this.bed.node.temp));
+    this.hotends.forEach((h, i) => this.heater.setAnalog(h.sensor.port, h.sensor.pin, this._level(i, h.node)));
+    this.main.setAnalog(this.bed.sensor.port, this.bed.sensor.pin, this._level('bed', this.bed.node));
     this.main.setAnalog(this.chamber.port, this.chamber.pin, ntcLevel(AMBIENT_C));
+    // counts between the board's factory words (mcu/board/gpio.c)
+    this.main.setAnalog(15, 14, ((993 + ((this.boardC - 25) * (993 - 799)) / 65) / 4095) * 65535);
   }
 
   _run(which, to) {
@@ -120,9 +140,9 @@ export class C5Thermal {
     if (dt <= 0) return;
     if (which === 'heater') {
       const powered = this.power.level === 1;
-      for (const h of this.hotends) h.node.advance(dt, powered && h.level === 1);
+      this.hotends.forEach((h, i) => h.node.advance(dt, powered && this._on(i, h.level)));
     } else {
-      this.bed.node.advance(dt, this.bed.level === 1);
+      this.bed.node.advance(dt, this._on('bed', this.bed.level));
     }
     this.t[which] = to;
   }

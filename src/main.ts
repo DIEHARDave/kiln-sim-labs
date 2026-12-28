@@ -20,6 +20,7 @@ import { EmulatedM1d } from './emu/m1dfollow';
 import { m1dCard } from './m1dcard';
 import { startSession, type Session } from './emu/session';
 import { klipperSupported, startKlipperSession, type KlipperSession } from './emu/klippersession';
+import { NOZZLE_SIZES, nozzleSize } from './emu/nozzle.js';
 import type { KlipperPrinter } from './emu/device';
 import { helixSupported } from './helix/helixscreen';
 import { ensureIsolated, isolationReloadPending } from './coi';
@@ -208,6 +209,33 @@ document.getElementById('clear-bed')?.addEventListener('click', () => {
   (delta ?? emu ?? printer).clearBed();
   scene.resetPart();
 });
+
+// The Creator 5's build plate: a run on the alignment bowl, which is under
+// it, asks for it off, then on again. The hands are the visitor's
+let plateOn = true, plateAsked: boolean | null = null; // where the printer asks for it
+const plateButton = document.getElementById('build-plate') as HTMLButtonElement | null;
+const showPlateButton = () => {
+  if (!plateButton) return;
+  plateButton.textContent = plateOn ? 'Take the build plate off' : 'Put the build plate back on';
+  plateButton.classList.toggle('asked', plateAsked !== null && plateAsked !== plateOn);
+};
+const plateQuestion = (line: string) => {
+  const m = /action:prompt_(begin|end)\s*(.*)/.exec(line);
+  if (!m) return;
+  plateAsked = m[1] === 'end' ? null : /^Build plate off/.test(m[2]) ? false : /^Build plate on/.test(m[2]) ? true : null;
+  showPlateButton();
+};
+if (plateButton && klipperEngine && profile.id === 'creator5pro') {
+  plateButton.hidden = false;
+  plateButton.addEventListener('click', () => {
+    if (!ksession) return;
+    plateOn = !plateOn;
+    if (!plateOn) { (emu ?? printer).clearBed(); scene.resetPart(); } // what lies on it goes with it
+    ksession.setPlate(plateOn);
+    scene.setPlate(plateOn);
+    showPlateButton();
+  });
+}
 
 // On Kiln's Klipper the head is where the world puts it, the motion the
 // world just recorded; the simulated printer has its planner's
@@ -449,6 +477,26 @@ const kilnBuild: KilnBuild = (() => {
   const has = BUILDS_OF[profile.id] ?? ['release'];
   return want && has.includes(want) ? want : DEFAULT_BUILD[profile.id] ?? has[0];
 })();
+// ?nozzle=: the size saved on the printer. Kiln OS keeps one size, for one
+// extruder (not the Creator 5's four tools)
+const hasNozzle = klipperEngine && profile.id === 'ad5x';
+if (hasNozzle) {
+  const pick = document.getElementById('nozzle-pick') as HTMLSelectElement;
+  const size = String(nozzleSize(params.get('nozzle')) ?? 0.4);
+  for (const v of NOZZLE_SIZES) pick.add(new Option(`Nozzle ${v} mm`, String(v)));
+  pick.value = size;
+  pick.hidden = false;
+  pick.addEventListener('change', () => {
+    const state = String((klippy as KlippyTransport).statusOf('print_stats')?.state ?? '');
+    if ((state === 'printing' || state === 'paused')
+        && !confirm('A print is running. Changing the nozzle restarts the printer and ends it. Change it?')) {
+      pick.value = size;
+      return;
+    }
+    if (pick.value === '0.4') params.delete('nozzle'); else params.set('nozzle', pick.value);
+    location.search = params.toString();
+  });
+}
 {
   settingRow('Speed', segment(SPEEDS.map((v) => [String(v), `${v}×`] as const),
     () => String(speed), (v) => setSpeed(Number(v)), 'Simulation speed'),
@@ -754,7 +802,7 @@ function updateEmuReadout(e: EmulatedPrinter): void {
   const state = escapeHtml(emuStage || String(st?.state ?? 'starting'));
   const turns = e.angles.map((a) => a / (Math.PI * 2));
   readout.innerHTML = `
-    <div><span>Firmware</span><b>${klipperEngine ? "3 MCUs, Klipper's code" : '3 MCUs, emulated'}</b><small>${klipperEngine ? (profile.id === 'creator5pro' ? `${state}; ${motorsLabel}` : state) : state}</small></div>
+    <div><span>Firmware</span><b>${klipperEngine ? `${profile.id === 'creator5pro' ? 4 : 3} MCUs, Klipper's code` : '3 MCUs, emulated'}</b><small>${klipperEngine ? (profile.id === 'creator5pro' ? `${state}; ${motorsLabel}` : state) : state}</small></div>
     <div><span>Motor A</span><b>${turns[0].toFixed(3)} rev</b></div>
     <div><span>Motor B</span><b>${turns[1].toFixed(3)} rev</b></div>
     <div><span>Motor Z</span><b>${turns[2].toFixed(3)} rev</b></div>
@@ -1050,12 +1098,13 @@ if (klipperEngine && follower && klippy && !reloading && !powerOff) {
       disk,
       motors: motorsMode,
       plantModel: params.get('plant') === 'model',
+      nozzle: hasNozzle ? nozzleSize(params.get('nozzle')) : null,
       // (the stage stays up until klippy's first status: its start-up, the
       // boards parked meanwhile, isn't the printer's speed)
       onStage: (s) => { if (s) { emuStage = s; klippy.console(s, 'response'); } },
       onKlippyLoad: (here, host) => { klippyLoad = { here, host, at: performance.now() }; },
       onLog: log,
-      onResponse: (s) => klippy.console(s, s.startsWith('!!') ? 'error' : 'response'),
+      onResponse: (s) => { plateQuestion(s); klippy.console(s, s.startsWith('!!') ? 'error' : 'response'); },
       onStatus: (st) => { emuStage = ''; const s = withActiveExtruder(st); klippy.push(s); if (m1d) m1dStatus(m1d, s); else emu?.applyStatus(s); },
       onExit: (r) => {
         emuStage = `klippy exited (${String(r)})`;

@@ -100,6 +100,17 @@ except ImportError:
 sys.modules['serial'] = types.SimpleNamespace(
     Serial=Serial, SerialException=SerialException)
 
+# No programs run in the browser (git for INSTALL_PLUGIN, flashing tools):
+# Kiln reports the OSError it gets, here one that says why
+import subprocess
+def _no_processes(*args, **kwargs):
+    raise OSError(38, "the simulator runs no programs and has no network"
+                      " (on a printer this works)")
+subprocess.Popen = _no_processes
+subprocess.run = _no_processes
+subprocess.check_output = _no_processes
+subprocess.call = _no_processes
+
 # a bundle's own setup before klippy loads (the U1's: py/u1/pyodide/kiln_bundle.py)
 try:
     import kiln_bundle
@@ -122,17 +133,6 @@ if aio_executor is not None:
         def join(self):
             pass
     aio_executor.Executor = InlineExecutor
-
-# No programs run in the browser (git for INSTALL_PLUGIN, flashing tools):
-# Kiln reports the OSError it gets, here one that says why
-import subprocess
-def _no_processes(*args, **kwargs):
-    raise OSError(38, "the simulator runs no programs and has no network"
-                      " (on a printer this works)")
-subprocess.Popen = _no_processes
-subprocess.run = _no_processes
-subprocess.check_output = _no_processes
-subprocess.call = _no_processes
 
 
 ######################################################################
@@ -262,6 +262,10 @@ class LockstepReactor(reactor.PollReactor):
             next_t = min(next_t, sr.kiln_pump())
         return next_t
     def _advance(self, waketime):
+        # At least 1 us on: the boards' time is in whole ns, and a wait of a
+        # clock tick or two (a serialqueue's, for a message due just now)
+        # rounded to none: klippy then waited for ever, the printer stopped
+        waketime = max(waketime, self.monotonic() + 0.000001)
         t = run_sync(js.kilnHost.advance(waketime))
         self._set_time(t)
         self._charge.ran(t)
@@ -397,6 +401,17 @@ def kiln_pump(self):
         params = self.msgparser.parse(response.msg[0:count])
         params['#sent_time'] = response.sent_time
         params['#receive_time'] = response.receive_time
+        if params['#name'] == 'clock':
+            # A board may be a step (2 ms) ahead of klippy's time: when it
+            # read its clock is known, so the boards' clocks agree as a
+            # printer's do. Off by milliseconds, a wave measured on one
+            # board against a motor on another came out turned
+            # differently every time
+            # (a CAN bus has no port of its own: its boards share one)
+            port = getattr(self.serial_dev, 'port', None)
+            t = js.kilnHost.boardTime(port) if port else None
+            if t is not None:
+                params['#sent_time'] = params['#receive_time'] = t
         hdl = (params['#name'], params.get('oid'))
         try:
             with self.lock:
@@ -588,6 +603,20 @@ def _no_resource():
         m.getrlimit = getrlimit
         sys.modules['resource'] = m
 
+class _NumpyOnDemand:
+    # numpy (3 MB) comes when a calibration imports it, not with the page
+    def find_spec(self, name, path=None, target=None):
+        if name != 'numpy' or getattr(self, 'busy', False):
+            return None
+        self.busy = True
+        import importlib.util
+        import pyodide_js
+        from pyodide.ffi import run_sync
+        logging.info('numpy: loading')
+        run_sync(pyodide_js.loadPackage('numpy'))
+        importlib.invalidate_caches()
+        return importlib.util.find_spec(name)
+
 def _inline_shaper():
     # Klipper's input shaper calculation runs in a child process, which
     # Pyodide has none of (multiprocessing.Pipe: "Not supported"): it runs in
@@ -647,6 +676,8 @@ def run(config_file, hostname=None):
     _no_resource()
     system = _config_extras(config_file)
     _inline_shaper()
+    if not any(isinstance(f, _NumpyOnDemand) for f in sys.meta_path):
+        sys.meta_path.append(_NumpyOnDemand())
     # add-ons laid on top (py/stage.sh: KILN_SIM_ADDONS): the simulator's
     # threads, clock and ports as they load (py/kiln_shims.py)
     import kiln_shims

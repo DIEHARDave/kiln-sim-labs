@@ -223,10 +223,10 @@ export class PrinterScene {
     this.hat = on;
     this.u1?.setHat(on);
   }
-  /** The U1's build plate: on the bed or taken off */
+  /** The build plate (the U1's, the Creator 5's): on the bed or taken off */
   setPlate(on: boolean): void {
     this.plate = on;
-    this.u1?.setPlate(on);
+    if (this.model instanceof U1Model || this.model instanceof Creator5Model) this.model.setPlate(on);
   }
   /** The top cover's fans (rpm) */
   setFans(rpm: number[]): void {
@@ -247,9 +247,9 @@ export class PrinterScene {
   private buildModel(m: PrinterModel): void {
     this.model = m;
     (m as { setPowered?: (on: boolean) => void }).setPowered?.(this.powered);
+    if (m instanceof U1Model || m instanceof Creator5Model) m.setPlate(this.plate);
     if (m instanceof U1Model) {
       m.setHat(this.hat);
-      m.setPlate(this.plate);
       m.setFans(this.fans);
       if (this.spools) m.setSpools(this.spools);
     }
