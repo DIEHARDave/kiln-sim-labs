@@ -21,7 +21,7 @@ but it will happen). A test name is `file: part`.
 | A thermistor reads the air, not the block | expected | "Not heating at expected rate", about 25 s; the nozzle stays under 200 °C | faults: sensor-loose | `sensorLoose` |
 | A hotend's heater is dead | expected | "Not heating at expected rate", about 25 s | faults: heater-dead | `heaterDead` |
 | The bed's heater is dead | expected | The same, about 65 s | faults: bed-dead | `heaterDead` |
-| A hotend's heater switch is stuck on | expected | Shutdown at `max_temp` (330 °C), then the hotends' supply goes off and it cools. From 200 °C that takes about 40 s: see Open | faults: heater-stuck | `heaterStuck` |
+| A hotend's heater switch is stuck on | expected | Shutdown at `max_temp` (330 °C), then the hotends' supply goes off and it cools. From 200 °C that takes about 40 s. Klipper's own behavior, kept as it is | faults: heater-stuck | `heaterStuck` |
 
 ## Creator 5: tools and carriage
 
@@ -73,8 +73,6 @@ but it will happen). A test name is `file: part`.
 
 ## Open
 
-- **A stuck heater switch** is only noticed at `max_temp`, as in Klipper everywhere. Whether to stop
-  earlier (far over the target with the heater commanded off) isn't decided.
 - **The ripple calibration in the simulator** ends with one motor badly corrected in about one run
   of ten. The cause isn't known, nor whether a printer can do it. Kiln doesn't compare the result
   with the start before offering to save it.
