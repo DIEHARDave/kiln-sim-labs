@@ -48,7 +48,7 @@ export function offer(s: State, i: number, onCarriage: number): { text: string; 
 export function filamentOffer(s: State, i: number): { text: string; actions: [HandAction, string][] } {
   const f = s.filaments[i];
   const old = Math.round(f.old * 100);
-  const rest = old >= 2 && f.spool ? ` The nozzle still holds ${old} % old plastic: purge it.` : '';
+  const rest = old >= 5 && f.spool ? ` The nozzle still holds ${old} % old plastic: purge it.` : '';
   if (!f.strand) return { text: 'No filament. What was below the cutter is still in the nozzle.', actions: [['feed', 'Push it in']] };
   const what = f.spool ? `${f.spool.type} filament` : 'The end of a spool';
   if (f.cut && !old) return { text: `${what}, cut.`, actions: [['pull', 'Pull the filament out']] };
