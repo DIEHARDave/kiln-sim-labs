@@ -68,6 +68,13 @@ export function bedSurface(x, y) {
   return 0.06 * u - 0.04 * v + 0.08 * (u * u + v * v) - 0.05;
 }
 
+// By hand (hand()): the least a nozzle must be to wipe plastic off it (C),
+// and what a print leaves on a tip (mm longer; assumed) once this much
+// filament went through (mm) and the tool is back in its dock
+const WIPE_C = 150;
+const DIRT_MM = 0.15;
+const DIRT_AFTER_MM = 20;
+
 export class C5World {
   /**
    * @param {object} o
@@ -84,11 +91,12 @@ export class C5World {
    *   (dirty, belts: c5sense.js; carriage: put back [x, y] mm off, so X and Y home that far from before)
    * @param {boolean} [o.forward]  keep the toolhead board's events for takeEboardEvents()
    * @param {{ update(): void }} [o.thermal]  the heaters, for boards that don't model them (thermal.js)
+   * @param {boolean} [o.wear]  printing leaves plastic on a nozzle's tip, until it is wiped by hand
    * @param {boolean} [o.probe]  drive the toolhead's probe frequency (boards with Kiln's frequency counter)
    * @param {boolean} [o.path]  keep the head's path and filament for takePath() (needs the heater board:
    *   the extruder's steps are counted with the tool changer's), and its last seconds for recentMotion()
    */
-  constructor({ main, eboard, heater, level, origin = [155, 130, 10], rd = { a: 40.318, b: 40.484, z: 8 / 2.4 },
+  constructor({ main, eboard, heater, level, wear = false, origin = [155, 130, 10], rd = { a: 40.318, b: 40.484, z: 8 / 2.4 },
                 docks = DOCKS.map((d) => [...d]), faults = {}, forward = false, thermal, probe = false, path = false }) {
     this.thermal = thermal;
     this.probe = probe;
@@ -105,11 +113,13 @@ export class C5World {
     // the tool changer: carriage positions at the four docks (the first
     // unit's, docs/creator5/stock-klipper.md), each tool in its dock
     this.docks = docks;
-    this.tools = docks.map(() => ({ held: false, released: null }));
+    this.tools = docks.map(() => ({ held: false, released: null, usedAt: 0 }));
     // faults to test with: noGrip (closing the grip takes no tool),
     // missing: [n...] (those docks are empty)
     this.faults = { noGrip: false, missing: [], ...faults };
     if (thermal) thermal.faults = this.faults;
+    this.wear = wear;
+    this.handNote = ''; // why the last thing asked of hand() didn't work
     this.sense = new C5Sense({ main, eboard, level, faults: this.faults });
     this.grip = { mm: 0, dir: 1 };
     this.extruder = { mm: 0, dir: 1, encoderAt: 0, level: [0, 0, 0, 0] };
@@ -199,10 +209,12 @@ export class C5World {
       const missing = this.faults.missing.includes(i);
       if (!t.held && closed && atDock && t.released !== true && !this.faults.noGrip && !missing) {
         t.held = true;
+        t.usedAt = this.extruder.mm;
         this.log.push(`T${i} gripped at its dock`);
       } else if (t.held && !closed && atDock) {
         t.held = false;
         t.released = true; // grip switch stays closed until the carriage leaves
+        if (this.wear && this.extruder.mm - t.usedAt > DIRT_AFTER_MM) this._dirt()[i] = DIRT_MM;
         this.log.push(`T${i} released in its dock`);
       }
       if (t.released && !atDock) t.released = null;
@@ -232,6 +244,55 @@ export class C5World {
   /** The build plate on the bed, or taken off (the alignment bowl is under it) */
   setPlate(on) {
     this.sense.plate = !!on;
+  }
+
+  _dirt() {
+    this.faults.dirty ??= this.tools.map(() => 0);
+    return this.faults.dirty;
+  }
+
+  /**
+   * Somebody's hands on tool i: 'take' it off its dock, put it 'back';
+   * in the hand: 'wipe' its nozzle, pull the nozzle 'out', push it 'in'
+   * @returns {boolean} done; if not, handNote says why
+   */
+  hand(what, i) {
+    const f = this.faults, t = this.tools[i];
+    const inHand = f.missing.includes(i);
+    const out = !!f.nozzleOut?.includes(i);
+    const no = (why) => { this.handNote = why; return false; };
+    if (!t) return no('No such toolhead.');
+    if (what === 'take') {
+      if (inHand) return no('You have it already.');
+      if (t.held || t.released) return no('The carriage holds it.');
+      f.missing = [...f.missing, i];
+    } else if (!inHand) {
+      return no('Take it off its dock first.');
+    } else if (what === 'back') {
+      f.missing = f.missing.filter((n) => n !== i);
+    } else if (what === 'wipe') {
+      if (out) return no('Its nozzle is out.');
+      const c = this.thermal?.temps().hotends[i] ?? 0;
+      if (c < WIPE_C) return no(`At ${Math.round(c)} °C the plastic is hard: it comes off only while the nozzle is hot.`);
+      this._dirt()[i] = 0;
+    } else if (what === 'out' && !out) {
+      f.nozzleOut = [...(f.nozzleOut ?? []), i];
+    } else if (what === 'in' && out) {
+      f.nozzleOut = f.nozzleOut.filter((n) => n !== i);
+    } else {
+      return no('');
+    }
+    this.handNote = '';
+    return true;
+  }
+
+  /** For the page: the tools in somebody's hand, nozzles out, plastic on the tips (mm), temperatures (C) */
+  hands() {
+    const f = this.faults;
+    return {
+      inHand: [...f.missing], nozzleOut: [...(f.nozzleOut ?? [])], dirty: this.tools.map((_, i) => f.dirty?.[i] ?? 0),
+      temps: this.thermal ? this.thermal.temps().hotends.slice() : [], note: this.handNote,
+    };
   }
 
   /** The tool on the carriage (0-3), or -1 */

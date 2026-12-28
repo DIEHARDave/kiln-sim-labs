@@ -28,6 +28,7 @@ but it will happen). A test name is `file: part`.
 | What breaks | Seen | What should happen | Test | Fault |
 |---|---|---|---|---|
 | A tool is missing from its dock | expected | Homing Z is refused and names the tool; the carriage hits nothing | faults: missing-tool | `missing` |
+| Somebody takes a toolhead off its dock, or pulls its nozzle out | expected | The printer notices and names the tool; put back, it goes on | faults: hands | `missing`, `nozzleOut` |
 | The grip closes but takes no tool | expected | The tool change stops, nothing is hit | faults: no-grip | `noGrip` |
 | The carriage was off and homes a little elsewhere | printer | The bowl shows it; the docks are corrected and checked before any tool is picked up | calibrate: moved | `carriage` |
 | The carriage homes elsewhere, seen by the bowl alone | printer | The bowl reads the shift within 0.05 mm | calibrate: carriage | `carriage` |

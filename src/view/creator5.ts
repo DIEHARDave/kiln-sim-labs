@@ -70,6 +70,7 @@ const BELT = { h: 9, t: 1.5 };
 // is pulled past a beam pulley over the whole travel (260 mm)
 const CLAMP = { A: [18, 39], B: [-7, 14] };
 const DOCK_SENSOR_H = 55; // the dock's tool-present sensor (the owner); the tool's disc faces it
+const IN_HAND = 130; // a tool in somebody's hand: this far in front of its dock
 const DOCK_FAN_H = 35; // the nozzle fan's cutout in the dock, the intake on the tool's back
 // The cables (the owner's photos, 12-20): each tool has a bundle of two 5 mm
 // black cords and its PTFE tube, clipped together every 60-100 mm, straight
@@ -315,6 +316,8 @@ export class Creator5Model {
   partY = -D.drop;
 
   private docked: THREE.Group[] = [];
+  private tips: { nozzle: THREE.Object3D; dirt: THREE.Mesh }[] = [];
+  private handled = ''; // the hands' state on show
   private dockTubes: THREE.Mesh[] = [];
   private chamberFans: THREE.Group[] = [];
   // the chamber light (Kiln's [led chamber_led]): its bar's glow and the
@@ -1681,6 +1684,13 @@ export class Creator5Model {
       parked.tool.position.set(dx, this.nozzleY - D.drop, -dy);
       this.root.add(parked.tool);
       this.docked.push(parked.tool);
+      // plastic on the tip, when there is some (setHands)
+      const dirt = new THREE.Mesh(new THREE.SphereGeometry(3, 10, 8), mat(0xe08a2e, { roughness: 0.5 }));
+      dirt.scale.set(1.1, 0.7, 0.9);
+      dirt.position.set(1.2, 1.5, 0.8);
+      dirt.visible = false;
+      parked.tool.add(dirt);
+      this.tips.push({ nozzle: parked.tool.children[parked.tool.children.length - 2], dirt });
       const cords = new THREE.Mesh(new THREE.BufferGeometry(), this.tubeM);
       const ptfe = new THREE.Mesh(new THREE.BufferGeometry(), this.ptfeM);
       this.bundle(dx, dy, i, cords, ptfe);
@@ -1691,6 +1701,27 @@ export class Creator5Model {
     this.activePtfe = new THREE.Mesh(new THREE.BufferGeometry(), this.ptfeM);
     this.headCable = new THREE.Mesh(new THREE.BufferGeometry(), this.tubeM);
     this.root.add(this.activeTube, this.activePtfe, this.headCable);
+  }
+
+  /** The toolheads in their docks (or in somebody's hand), T0 first */
+  toolheads(): THREE.Object3D[] {
+    return this.docked;
+  }
+
+  /** What hands did to them (src/view/hands.ts): in a hand a tool is drawn in front of its dock */
+  setHands(h: { inHand: number[]; nozzleOut: number[]; dirty: number[] }): void {
+    const key = JSON.stringify([h.inHand, h.nozzleOut, h.dirty]);
+    if (key === this.handled) return;
+    this.handled = key;
+    this.docked.forEach((t, i) => {
+      const x = DOCKS[i][0] - (h.inHand.includes(i) ? IN_HAND : 0);
+      if (t.position.x !== x) {
+        t.position.x = x;
+        this.bundle(x, DOCKS[i][1], i, this.dockTubes[2 * i], this.dockTubes[2 * i + 1]);
+      }
+      this.tips[i].nozzle.visible = !h.nozzleOut.includes(i);
+      this.tips[i].dirt.visible = !!h.dirty[i] && !h.nozzleOut.includes(i);
+    });
   }
 
   // The four spool mounts on the right side: Y and height of each badge

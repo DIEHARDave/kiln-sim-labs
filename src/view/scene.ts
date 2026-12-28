@@ -228,6 +228,13 @@ export class PrinterScene {
     this.plate = on;
     if (this.model instanceof U1Model || this.model instanceof Creator5Model) this.model.setPlate(on);
   }
+  /** The Creator 5's toolheads, and what hands did to them (hands.ts) */
+  toolheads(): THREE.Object3D[] {
+    return this.model instanceof Creator5Model ? this.model.toolheads() : [];
+  }
+  setHands(h: { inHand: number[]; nozzleOut: number[]; dirty: number[] }): void {
+    if (this.model instanceof Creator5Model) this.model.setHands(h);
+  }
   /** The top cover's fans (rpm) */
   setFans(rpm: number[]): void {
     this.fans = rpm.slice();
