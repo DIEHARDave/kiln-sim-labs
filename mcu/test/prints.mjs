@@ -10,7 +10,7 @@ const { startPrinter } = await import(ad5x ? './ad5xprinter.mjs' : './c5printer.
 const FOLDER = '/home/klipper/printer_data/gcodes', PRINTS = 3, STUCK_S = 20;
 
 function square(cx, cy) {
-  const g = ['PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210', 'G90', 'M83', 'G92 E0'];
+  const g = ['PRINT_START BED_TEMP=60 EXTRUDER_TEMP=210 TOOL=0', 'G90', 'M83', 'G92 E0'];
   for (let layer = 1; layer <= 15; layer++) {
     g.push(`G1 Z${(layer * 0.2).toFixed(2)} F600`);
     for (let r = 5; r > 0.5; r -= 0.5) {
