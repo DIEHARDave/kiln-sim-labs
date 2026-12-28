@@ -177,6 +177,24 @@ gpio_adc_setup(uint8_t pin)
         shutdown("Not a valid ADC pin");
     return (struct gpio_adc){ .pin = pin };
 }
+// debug_read and debug_write's memory (mcu/build.sh names this for
+// debugcmds.c): the chip's own addresses don't exist here. What klippy reads
+// is the GD32H757's factory calibration of its temperature sensor
+// (temperature_mcu): the ADC's counts at 25 C and -40 C, values of ours
+// (src/emu/thermal.js sets ADC_TEMPERATURE by them). The rest reads 0
+void *
+wasm_debug_ptr(uint32_t addr)
+{
+    static uint16_t factory[2];
+    static uint32_t none;
+    factory[0] = 993;
+    factory[1] = 799;
+    none = 0;
+    if (addr == 0x1FF0F7C0 || addr == 0x1FF0F7C2)
+        return &factory[(addr - 0x1FF0F7C0) / 2];
+    return &none;
+}
+
 uint32_t gpio_adc_sample(struct gpio_adc g) { (void)g; return 0; }
 uint16_t gpio_adc_read(struct gpio_adc g) { return adc_value[g.pin]; }
 void gpio_adc_cancel_sample(struct gpio_adc g) { (void)g; }

@@ -65,6 +65,7 @@ link_variant() {
         # scheduler's loop then calls irq_wait and irq_poll directly
         local fl=""
         [ "$rel" = src/sched.o ] && fl=-fno-inline
+        [ "$rel" = src/debugcmds.o ] && fl=-Dcommand_decode_ptr=wasm_debug_ptr
         # the demo: the glue's stage C calls to sim_demo.c's (only here)
         [ "$v" = demo ] && [ "$rel" = src/stepglue/stepglue.o ] && \
             fl="-Dstagec_create=sim_demo_stagec_create -Dstagec_run=sim_demo_stagec_run -Dstagec_voltage=sim_demo_stagec_voltage"
