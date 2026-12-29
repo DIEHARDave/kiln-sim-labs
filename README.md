@@ -643,8 +643,8 @@ goes near a printer.
 
 Sovol's Klipper gets the config in `py/m1d/config/`. Stock Klipper gets
 `py/m1d/stock/printer.cfg`, a start with T0 only: homing, leveling, a bed
-mesh, heating and printing work, the nozzle changer and the feeder aren't in
-it.
+mesh, heating and printing work. Of the nozzle changer it has only the
+carriage, homed and parked out of T0's way; the feeder isn't in it.
 
 It can't show how a GD32 differs from the STM32 the boards are emulated as,
 the boot loaders and the flashing, or the CAN bus's errors.
