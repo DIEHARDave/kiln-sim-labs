@@ -65,10 +65,9 @@ if [ ! -d "$W/root" ] || [ "$(cat "$W/root.from" 2>/dev/null)" != "$FROM" ]; the
     rm -rf "$W/root.new"
     mkdir "$W/root.new"
     if [ -z "$BACKUP" ]; then
-        mkdir -p "$W/root.new/home/sovol/printer_data"
+        mkdir -p "$W/root.new/home/sovol"
         git clone -q --no-checkout "$KLIPPER_REPO" "$W/root.new/home/sovol/klipper"
         git -C "$W/root.new/home/sovol/klipper" checkout -q --detach "$KLIPPER_REV"
-        ln -s "$HERE/config" "$W/root.new/home/sovol/printer_data/config"
     elif [ -d "$BACKUP" ]; then
         wanted | tar xi -C "$W/root.new"
     else
@@ -78,7 +77,7 @@ if [ ! -d "$W/root" ] || [ "$(cat "$W/root.from" 2>/dev/null)" != "$FROM" ]; the
         # (tar complains about the ones that aren't there: checked below)
         tar xzf "$BACKUP" -C "$W/root.new" --no-same-owner "${WANT[@]/#/$P}" || true
     fi
-    for p in klipper/klippy klipper/src printer_data/config/printer.cfg; do
+    for p in klipper/klippy klipper/src ${BACKUP:+printer_data/config/printer.cfg}; do
         [ -e "$W/root.new/home/sovol/$p" ] || { echo "no /home/sovol/$p in ${BACKUP:-$KLIPPER_REPO}" >&2; exit 1; }
     done
     # (the last backup's files, and the real builds of its Klipper)
@@ -141,7 +140,9 @@ fi
 # owner's account)
 cp "$W/root/usr/local/etc/user_config.ini" "$T/usr/local/etc/" 2>/dev/null || true
 C=$T/home/sovol/printer_data/config
-for f in "$H"/printer_data/config/*.cfg; do
+CONFIG=$H/printer_data/config
+[ -n "$BACKUP" ] || CONFIG=$HERE/config
+for f in "$CONFIG"/*.cfg; do
     n=${f##*/}
     case $n in printer-[0-9]*) continue ;; esac # (Klipper's own copies)
     if [ -L "$f" ]; then
