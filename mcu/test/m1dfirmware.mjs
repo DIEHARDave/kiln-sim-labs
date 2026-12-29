@@ -8,8 +8,10 @@
 //   DIR:  what py/m1d/stage_firmware.sh made (default build/m1d-firmware)
 //   LINE: G-code; ones that must fail start with ! ; "@wait 5": printer
 //         seconds; @lane 1 out|in, @dock 1 out|in: a filament, a nozzle;
-//         @board feed out|in: a board's cable. Default: homing, the gantry
-//         leveled and T0 heated
+//         @board feed out|in: a board's cable; "@until complete": until
+//         print_stats' state is that; "?gcode_move": an object's status.
+//         Default: homing, the gantry leveled and T0 heated
+//   FILES=<a.gcode>,...: files for the printer (SDCARD_PRINT_FILE FILENAME=)
 //   QEMU=<qemu-system-arm.js>: default public/qemu/ (qemu/wasm/build.sh)
 //   CONFIG=<folder>: another printer.cfg and its includes
 //   VERBOSE=1: klippy's and the boards' logs too
@@ -71,6 +73,12 @@ if (process.env.CONFIG) {
   for (const f of fs.readdirSync(process.env.CONFIG)) if (f.endsWith('.cfg')) py.FS.writeFile(`${CONFIG}/${f}`, fs.readFileSync(path.join(process.env.CONFIG, f)));
 }
 
+py.FS.mkdirTree('/home/sovol/printer_data/gcodes');
+for (const f of (process.env.FILES ?? '').split(',').filter(Boolean)) py.FS.writeFile(`/home/sovol/printer_data/gcodes/${path.basename(f)}`, fs.readFileSync(f));
+const status = (o) => JSON.parse(py.runPython(`import json, sys
+_p = sys.modules['klippy'].kiln_printer
+json.dumps(_p.lookup_object(${JSON.stringify(o)}).get_status(_p.get_reactor().monotonic()), default=str)`));
+
 let ready, pending = null;
 const isReady = new Promise((r) => { ready = r; });
 const host = await setupKlippyHost({
@@ -97,6 +105,14 @@ for (const line of lines) {
   const [what, n, how] = line.split(' ');
   if (what === '@wait') { await wait(+n); continue; }
   if (what === '@lane' || what === '@dock') { world.set({ [what.slice(1)]: +n, in: how !== 'out' }); await wait(1); continue; }
+  if (what === '@until') {
+    for (const end = now() + 3600; status('print_stats').state !== n; await wait(0.5)) {
+      if (now() > end || status('print_stats').state === 'error') fail(`${line}: ${status('print_stats').state} ${status('print_stats').message}`);
+    }
+    say(`ok  ${line}`);
+    continue;
+  }
+  if (what.startsWith('?')) { say(line, JSON.stringify(status(line.slice(1)))); continue; }
   if (what === '@board') { world.set({ board: n, in: how !== 'out' }); await wait(1); continue; }
   if (what.startsWith('@')) fail(`${what}?`);
   const bad = line.startsWith('!'), from = now();
