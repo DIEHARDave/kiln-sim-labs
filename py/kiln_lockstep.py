@@ -635,6 +635,13 @@ def _inline_shaper():
     shaper_calibrate.ShaperCalibrate.background_process_exec = (
         background_process_exec)
 
+def _inline_delta():
+    # so does DELTA_CALIBRATE's
+    import mathutil
+    def background_coordinate_descent(printer, adj_params, params, error_func):
+        return mathutil.coordinate_descent(adj_params, params, error_func)
+    mathutil.background_coordinate_descent = background_coordinate_descent
+
 def _config_extras(config_file):
     # what a config brings of its own, in its first lines ("# kiln-sim:
     # ...", py/kiln_flsun_config.py), before klippy loads anything (this
@@ -676,6 +683,7 @@ def run(config_file, hostname=None):
     _no_resource()
     system = _config_extras(config_file)
     _inline_shaper()
+    _inline_delta()
     if not any(isinstance(f, _NumpyOnDemand) for f in sys.meta_path):
         sys.meta_path.append(_NumpyOnDemand())
     # add-ons laid on top (py/stage.sh: KILN_SIM_ADDONS): the simulator's

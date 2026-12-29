@@ -22,7 +22,7 @@ it('a state word is text, not HTML', () => {
 
 describe('the committed bundles', () => {
   // python3 reads the zips: Node has no unzip of its own
-  it.each(['src/kiln/klippy.zip', 'src/kiln/klippy-ad5x.zip'])('%s has the Python of py/', (zip) => {
+  it.each(['src/kiln/klippy.zip', 'src/kiln/klippy-ad5x.zip', 'src/kiln/klippy-flsun.zip'])('%s has the Python of py/', (zip) => {
     const out = execFileSync('python3', ['-c', `
 import hashlib, json, sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
@@ -32,7 +32,7 @@ print(json.dumps({n.split('/')[-1]: hashlib.sha256(z.read(n)).hexdigest()
     expect(Object.keys(inside)).toContain('kiln_lockstep.py');
     for (const [name, sum] of Object.entries(inside)) {
       const here = createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'py', name))).digest('hex');
-      expect(sum, `${name}: rebuild with py/stage_kiln.sh or py/stage_ad5x.sh`).toBe(here);
+      expect(sum, `${name}: rebuild with py/stage_kiln.sh, stage_ad5x.sh or stage_flsun.sh`).toBe(here);
     }
   });
 });

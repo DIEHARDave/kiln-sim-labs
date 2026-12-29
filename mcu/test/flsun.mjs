@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { startPrinter } from './flsunprinter.mjs';
+import { DELTAS } from '../../src/emu/deltaworld.js';
 
 const which = process.argv[2];
 if (!which) {
@@ -52,6 +53,11 @@ const z = (await run('PROBE')).join(' ').match(/z=(-?[\d.]+)/);
 assert.ok(z, 'PROBE gives a height');
 // (the bed's height, z_offset taken off: a step of homing and one of probing)
 near(+z[1], 0, 0.03, 'the bed at its center');
+// (its calculation runs in a child process on a real host: kiln_lockstep.py)
+const cal = (await run('DELTA_CALIBRATE')).join(' ').match(/delta_radius: ([\d.]+)/);
+assert.ok(cal, 'DELTA_CALIBRATE gives a radius');
+near(+cal[1], DELTAS[which].radius, 0.05, 'the radius it finds');
+await run('G28');
 
 const temps = p.look("[printer.lookup_object(n).get_status(0)['temperature'] for n in ('extruder', 'heater_bed', 'temperature_sensor mcu_temp')]");
 near(temps[0], 25, 1, 'the nozzle cold');
