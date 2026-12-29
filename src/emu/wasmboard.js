@@ -110,6 +110,7 @@ export class WasmBoard {
     for (const [p, type] of this.driven) this.owed.push([at / 1e9, type, p >> 4, p & 15, 0]);
     this.driven.clear();
     this.log(`${this.name}: reset`);
+    if (this.delta) this.delta.kept = this._deltaState(this.M).map((v) => v.slice());
     this.resets++;
     this.resetting = (async () => {
       this.offsetNs = at;
@@ -223,6 +224,33 @@ export class WasmBoard {
   /** The board has a LIS2DW on SPI by hand (sim_lis2dw_sw.c) */
   addAccelerometer() {
     this._chip('lis2dw', (M) => M._wasm_lis2dw(1));
+  }
+
+  // sim_delta.c's state: where the axes are, the drivers' registers
+  _deltaState(M) {
+    const at = (p, n) => M.HEAPU8.subarray(p, p + n);
+    return [at(M._wasm_delta_axes(), 4 * 8), at(M._wasm_delta_drivers(), 4 * 128 * 4)];
+  }
+
+  /**
+   * An FLSun delta around the board (sim_delta.c, whose struct spec the
+   * numbers are: deltaworld.js). A reset of the board moves none of it
+   */
+  setDelta(spec) {
+    this.delta = { kept: null };
+    this._chip('delta', (M) => {
+      M.HEAPF64.set(spec, this.buf >> 3);
+      M._wasm_delta(this.buf);
+      if (!this.delta.kept) return;
+      this._deltaState(M).forEach((v, i) => v.set(this.delta.kept[i]));
+      M._wasm_delta_switches();
+    });
+  }
+
+  /** The delta's three carriages' heights and the filament its extruder has moved, mm */
+  deltaAxes() {
+    const p = this.M._wasm_delta_axes() >> 3;
+    return Array.from(this.M.HEAPF64.subarray(p, p + 4));
   }
 
   /** An input that swings by itself (a fan's tachometer), Hz */

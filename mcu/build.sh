@@ -14,10 +14,12 @@
 # usage: [KILN=<Kiln OS checkout>] mcu/build.sh [board...]
 #   boards: main eboard heater level (the Creator 5's) adxl (default: these),
 #   ad5x-main ad5x-eboard ad5x-ifs (the AD5X's), m1d-bridge m1d-f407
-#   m1d-f103 (the Sovol M1D's: py/m1d/stage_m1d.sh). adxl: the FLSun V400's
-#   accelerometer, a USB board (STM32F103) that is only an ADXL345: Kiln
-#   has no build of it, so its config and the dictionary of a native build
-#   of that config on the same Klipper tree are here (mcu/configs/). KILN defaults to
+#   m1d-f103 (the Sovol M1D's: py/m1d/stage_m1d.sh), flsun-main (the FLSun
+#   T1's and V400's mainboard, one build for both: an STM32F103VE each).
+#   adxl: the V400's accelerometer, a USB board (STM32F103) that is only an
+#   ADXL345. Kiln has no build of these two, so their configs and the
+#   dictionaries of native builds of them on the same Klipper tree are here
+#   (mcu/configs/). KILN defaults to
 #   ~/workspace/kiln-c5-dl: firmware/builds/klipper-mainline (its patched
 #   Klipper tree, never written to: linked into build/mcu/<board>/tree),
 #   klipper/mcu-configs, klipper/creator5/motor, firmware/builds/creator5,
@@ -50,13 +52,13 @@ case " ${BOARDS[*]} " in
         DICTS=$KILN/firmware/builds/creator5/$(git -C "$KLIPPER" describe --tags --always)
         [ -d "$DICTS" ] || { echo "no real build for $(basename "$DICTS") in $(dirname "$DICTS")" >&2; exit 1; } ;;
 esac
-declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard [level]=creator5-levelboard [adxl]=flsunv400-adxl
+declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard [level]=creator5-levelboard [adxl]=flsunv400-adxl [flsun-main]=flsun-main
     [ad5x-main]=ad5x-mainboard [ad5x-eboard]=ad5x-eboard [ad5x-ifs]=ad5x-ifs
     [m1d-bridge]=m1d-bridge [m1d-f407]=m1d-f407 [m1d-f103]=m1d-f103)
 declare -A DICT=([main]=mainboard-stageb [eboard]=eboard [heater]=heaterboard [level]=levelboard [adxl]=flsunv400-adxl)
 # The AD5X's dictionaries: the ones Kiln keeps of what the printers run
 AD5X_DICTS=$KILN/klipper/mcu-dicts
-declare -A DICT_FILE=([adxl]=$HERE/configs/flsunv400-adxl.dict
+declare -A DICT_FILE=([adxl]=$HERE/configs/flsunv400-adxl.dict [flsun-main]=$HERE/configs/flsun-main.dict
     [m1d-bridge]=${M1D:-}/fw/bridge.dict
     [m1d-f407]=${M1D:-}/fw/f407.dict [m1d-f103]=${M1D:-}/fw/f103.dict)
 if [ -d "$AD5X_DICTS" ]; then
@@ -132,6 +134,7 @@ link_variant() {
     grep -q '^CONFIG_SIM_CAN=y' "$W/.config" && exports+=,_wasm_set_uuid
     grep -q '^CONFIG_SIM_LDC1612=y' "$W/.config" && exports+=,_wasm_set_freq
     grep -q '^CONFIG_SIM_LIS2DW_SW=y' "$W/.config" && exports+=,_wasm_lis2dw
+    grep -q '^CONFIG_SIM_DELTA=y' "$W/.config" && exports+=,_wasm_delta,_wasm_delta_switches,_wasm_delta_axes,_wasm_delta_drivers
     grep -q '^CONFIG_SIM_TACHO=y' "$W/.config" && exports+=,_wasm_set_tacho
     grep -q '^CONFIG_SIM_LIS2DW=y' "$W/.config" && exports+=,_wasm_lis_on,_wasm_lis_push
     # Asyncify: only the scheduler's path to irq_wait (the one place a board
@@ -205,6 +208,8 @@ build_board() {
         python3 -c "import json,sys; v=json.load(open(sys.argv[1]))['config'].get('PWM_MAX'); v and print('CONFIG_SIM_PWM_MAX=%d' % v)" "$dict"
         # the accelerometer board: the chip on its SPI bus (sim_adxl345.c)
         [ "$b" = adxl ] && echo "CONFIG_SIM_ADXL345=y"
+        # the FLSuns' mainboard: the delta around it (sim_delta.c)
+        [ "$b" = flsun-main ] && echo "CONFIG_SIM_DELTA=y"
         # the M1D's boards: a CAN port, and their TMC2209s at address 3
         [[ $b = m1d-* ]] && printf 'CONFIG_SIM_CAN=y\nCONFIG_SIM_TMC_ADDR=3\n'
         # its STM32F103s: the toolheads' chips and the fans' tachometers
@@ -252,7 +257,7 @@ for b in "${BOARDS[@]}"; do
     build_board "$b"
 done
 # the boards not rebuilt keep their lines
-for b in main main-foc eboard heater level adxl ad5x-main ad5x-eboard ad5x-ifs m1d-bridge m1d-f407 m1d-f103; do
+for b in main main-foc eboard heater level adxl flsun-main ad5x-main ad5x-eboard ad5x-ifs m1d-bridge m1d-f407 m1d-f103; do
     grep -q "^$b: " "$DEST/BUILD.txt.new" || grep "^$b: " "$DEST/BUILD.txt" >> "$DEST/BUILD.txt.new" 2>/dev/null || true
 done
 sort -o "$DEST/BUILD.txt" "$DEST/BUILD.txt.new"

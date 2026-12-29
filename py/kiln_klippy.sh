@@ -7,7 +7,8 @@
 # (klipper/common/extras, klipper/creator5/extras). Into
 # build/klippy-kiln/klippy/, for py/stage.sh.
 #
-# usage: [KILN=<Kiln OS checkout>] [PRINTER=creator5|ad5x] py/kiln_klippy.sh
+# usage: [KILN=<Kiln OS checkout>] [PRINTER=creator5|ad5x|flsun] py/kiln_klippy.sh
+#   (flsun: no release has the FLSun printers yet, so what Kiln has for all)
 #   KILN defaults to ~/workspace/kiln-c5-dl; the Klipper revision comes
 #   from its firmware/builds/klipper-mainline repository (git archive).
 set -euo pipefail
@@ -27,6 +28,6 @@ for p in "$KILN"/buildroot/patches/shared/klipper/*.patch "$KILN"/buildroot/patc
     patch -s -p1 -d "$T" --no-backup-if-mismatch < "$p"
 done
 cp "$KILN"/klipper/common/extras/*.py "$T/klippy/extras/"
-cp "$KILN"/klipper/"$PRINTER"/extras/*.py "$T/klippy/extras/"
+for f in "$KILN"/klipper/"$PRINTER"/extras/*.py; do cp "$f" "$T/klippy/extras/"; done
 echo "Klipper ${REV:0:9} + $(ls "$KILN"/buildroot/patches/shared/klipper/*.patch "$KILN"/buildroot/patches/"$PRINTER"/klipper/*.patch | wc -l) Kiln patches (Kiln $(git -C "$KILN" rev-parse --short HEAD)), the $PRINTER extras" > "$T/BUILD.txt"
 cat "$T/BUILD.txt"

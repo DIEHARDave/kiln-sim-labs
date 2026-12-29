@@ -35,8 +35,9 @@ const QUANTUM = 0.002;
  * @param {(s: string) => void} [o.onResponse]  klippy's G-code responses
  * @param {(status: Record<string, Record<string, unknown>>) => void} [o.onStatus]  klippy's objects'
  *   status, every 0.25 s of printer time (kiln_lockstep.py)
- * @param {{ update(): void }} [o.world]  the printer around the boards (world.js): its inputs, brought
- *   up to date before each run of the boards
+ * @param {{ update(): void, stepwise?: boolean }} [o.world]  the printer around the boards (world.js): its
+ *   inputs, brought up to date before each run of the boards; `stepwise`: also with one board, no run
+ *   longer than a quantum
  * @param {(emulated: number) => Promise<void> | void} [o.pace]  called before each run of the board
  *   with the time it will run to (s); may wait (to hold the printer to wall time)
  * @param {(msg: Record<string, unknown>) => void} [o.onApi]  messages from Klipper's API server
@@ -234,7 +235,7 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
       const target = waketime - T0;
       if (can?.unread()) return T0 + now(); // klippy reads them first
       for (;;) {
-        const step = boards.length > 1 ? Math.min(target, now() + QUANTUM) : target;
+        const step = boards.length > 1 || world?.stepwise ? Math.min(target, now() + QUANTUM) : target;
         // the pace's wait ends early when G-code comes in
         if (pace) await Promise.race([pace(step), new Promise((r) => { wake = r; })]);
         world?.update(); // the switches, where the head now is

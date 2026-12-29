@@ -12,7 +12,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import type { KlipperSession } from '../emu/klippersession';
-import { DEVICES, type KlipperPrinter, type SimDevice } from '../emu/device';
+import { DEVICES, type SimDevice } from '../emu/device';
 import { calibrationCube, forPrinter, spiralVase } from '../sim/samples';
 
 export interface HelixScreen {
@@ -23,7 +23,7 @@ export interface HelixScreen {
 export interface HelixOptions {
   canvas: HTMLCanvasElement;
   /** Whose image it is from: each printer's has its own build (helix/build.sh) */
-  printer: KlipperPrinter;
+  printer: HelixPrinter;
   session: KlipperSession;
   /** Where the build is served (ending in /) */
   base?: string;
@@ -66,6 +66,7 @@ let started = false;
 
 // Where each printer's build keeps its settings (a browser database each),
 // and what its files are called next to the other's (py/stage_helix.sh)
+export type HelixPrinter = keyof typeof HOME;
 const HOME = { creator5pro: '/data/helixscreen', ad5x: '/data/helixscreen-ad5x', m1d: '/data/helixscreen-m1d' };
 const SUFFIX = { creator5pro: '', ad5x: '-ad5x', m1d: '-m1d' };
 

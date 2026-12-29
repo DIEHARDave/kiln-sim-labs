@@ -6,7 +6,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import { DEVICES } from '../emu/device';
-import { PROFILES, SOVOL_M1D } from '../sim/profiles';
+import { FLSUN_DELTAS, PROFILES, SOVOL_M1D } from '../sim/profiles';
 
 // each printer's picture, its 3D model's (560 x 560)
 const PICTURES = import.meta.glob<string>('./*.webp', { eager: true, query: '?url', import: 'default' });
@@ -38,14 +38,16 @@ export function showPick(klipper: boolean, search = location.search): void {
   let lights = 0;
   // (the M1D has no simulated engine, and kilnos.org none of its files)
   const m1d = klipper && import.meta.env.VITE_SITE !== '1' ? [SOVOL_M1D] : [];
-  for (const p of [...PROFILES, ...m1d]) {
+  // (nor have the FLSuns a simulated engine)
+  const deltas = klipper ? FLSUN_DELTAS : [];
+  for (const p of [...PROFILES, ...deltas, ...m1d]) {
     const real = klipper && p.id in DEVICES;
     const a = document.createElement('a');
     a.href = printerLink(search, p.id, real);
     const name = document.createElement('b');
     name.textContent = p.name;
     const what = document.createElement('small');
-    what.textContent = p === SOVOL_M1D ? "Runs Sovol's own Klipper" : real ? "Runs Kiln OS's Klipper and its touchscreen" : 'Simulated, without Klipper';
+    what.textContent = p === SOVOL_M1D ? "Runs Sovol's own Klipper" : deltas.includes(p) ? "Runs Kiln OS's Klipper" : real ? "Runs Kiln OS's Klipper and its touchscreen" : 'Simulated, without Klipper';
     const src = PICTURES[`./${p.id}.webp`];
     if (src) {
       const img = document.createElement('img');
@@ -58,7 +60,7 @@ export function showPick(klipper: boolean, search = location.search): void {
     const li = document.createElement('li');
     li.append(a);
     list.append(li);
-    if (real && p !== SOVOL_M1D) {
+    if (real && PROFILES.includes(p)) {
       const s = document.createElement('a');
       s.href = printerLink(search, p.id, false);
       s.textContent = p.name;

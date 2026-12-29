@@ -23,6 +23,9 @@
 #if CONFIG_SIM_LIS2DW_SW
 #include "sim_lis2dw_sw.h" // lis2dw_out
 #endif
+#if CONFIG_SIM_DELTA
+#include "sim_delta.h" // delta_out
+#endif
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
@@ -148,6 +151,12 @@ gpio_out_write(struct gpio_out g, uint8_t val)
         return;
     }
 #endif
+#if CONFIG_SIM_DELTA
+    if (delta_out(g.pin, val)) {
+        out_level[g.pin] = val;
+        return;
+    }
+#endif
     if (out_level[g.pin] != val) {
         out_level[g.pin] = val;
         event(g.pin, val);
@@ -190,6 +199,11 @@ gpio_in_read(struct gpio_in g)
     int v = lis2dw_in(g.pin);
     if (v >= 0)
         return v;
+#endif
+#if CONFIG_SIM_DELTA
+    int bit = delta_in(g.pin);
+    if (bit >= 0)
+        return bit;
 #endif
 #if CONFIG_SIM_TACHO
     if (tacho[g.pin].rate)

@@ -8,7 +8,7 @@ import './panel/panel.css';
 import { Panel, fmtSpeed } from './panel/panel';
 import { SimMoonraker } from './sim/moonraker';
 import { SimPrinter } from './sim/printer';
-import { BOARD_PROFILES, PROFILES, PrinterProfile, SOVOL_M1D, bedCenter } from './sim/profiles';
+import { BOARD_PROFILES, FLSUN_DELTAS, PROFILES, PrinterProfile, SOVOL_M1D, bedCenter } from './sim/profiles';
 import { calibrationCube, forPrinter, spiralVase } from './sim/samples';
 import { MotorLab, plannedMotion, type MotionSource } from './motor/motorlab';
 import { pointAt } from './emu/headpath.js';
@@ -22,7 +22,7 @@ import { startSession, type Session } from './emu/session';
 import { klipperSupported, startKlipperSession, type KlipperSession } from './emu/klippersession';
 import { NOZZLE_SIZES, nozzleSize } from './emu/nozzle.js';
 import type { KlipperPrinter } from './emu/device';
-import { helixSupported } from './helix/helixscreen';
+import { helixSupported, type HelixPrinter } from './helix/helixscreen';
 import { ensureIsolated, isolationReloadPending } from './coi';
 import { isChristmas } from './xmas/season';
 import { showSleigh } from './xmas/sleigh';
@@ -49,18 +49,19 @@ function makePrinter(profile: PrinterProfile): SimPrinter {
 
 const params = new URLSearchParams(location.search);
 // The page's default: a printer on Kiln OS's Klipper (?engine=klipper), the
-// Creator 5 Pro or ?printer=ad5x (with neither in the address the page asks
-// first, src/start.ts), with Kiln's HelixScreen on its
-// touchscreen (?screen=helix). ?engine=sim is the simulated printer (the
+// Creator 5 Pro or ?printer=ad5x, flsunt1, flsunv400 (with neither in the
+// address the page asks first, src/start.ts), with Kiln's HelixScreen on its
+// touchscreen (?screen=helix; the FLSuns have no build of it yet: the sim's). ?engine=sim is the simulated printer (the
 // TypeScript engine, any printer), as is any other ?printer=; ?screen=sim
 // the sim's own touchscreen on Klipper
 // (the Sovol M1D runs its own Klipper, py/m1d/stage_m1d.sh: not on
 // kilnos.org, which has none of its files)
-const KLIPPER_ALL: KlipperPrinter[] = import.meta.env.VITE_SITE === '1' ? ['creator5pro', 'ad5x'] : ['creator5pro', 'ad5x', 'm1d'];
+const KLIPPER_ALL: KlipperPrinter[] = import.meta.env.VITE_SITE === '1' ? ['creator5pro', 'ad5x', 'flsunt1', 'flsunv400'] : ['creator5pro', 'ad5x', 'flsunt1', 'flsunv400', 'm1d'];
 const KLIPPER_IDS: readonly string[] = KLIPPER_ALL;
 const engineParam = params.get('engine')
   ?? (params.has('printer') && !KLIPPER_IDS.includes(params.get('printer')!) ? 'sim' : 'klipper');
-const screenParam = params.get('screen') ?? (engineParam === 'klipper' ? 'helix' : 'sim');
+const noHelix = engineParam === 'klipper' && FLSUN_DELTAS.some((p) => p.id === params.get('printer'));
+const screenParam = noHelix ? 'sim' : params.get('screen') ?? (engineParam === 'klipper' ? 'helix' : 'sim');
 // HelixScreen needs shared memory: on a host that doesn't isolate the page,
 // isolate it first (a service worker and a reload: src/coi.ts). Until
 // that reload neither klippy nor HelixScreen starts (they'd be thrown away,
@@ -74,7 +75,7 @@ if (reloading) void ensureIsolated();
 // printer: none of the emulator's files are there
 const SITE = import.meta.env.VITE_SITE === '1';
 // ?engine=klipper (the default): the printer on Klipper's own MCU code
-// (its three boards in WebAssembly) under Kiln OS's klippy and config,
+// (its boards in WebAssembly) under Kiln OS's klippy and config,
 // in a worker (src/emu/klipper.worker.ts); on any page, in a browser with
 // JSPI. Its files (Pyodide, about 4 MB compressed) load only then
 const wantKlipper = engineParam === 'klipper';
@@ -92,7 +93,7 @@ const emulated = klipperEngine || (!SITE && engineParam === 'emulated');
 // (kiln-u1-main, four kiln-u1-head)
 const boardProfile = !SITE && engineParam === 'emulated'
   ? BOARD_PROFILES.find((p) => p.id === params.get('printer')) : undefined;
-const KLIPPER_PROFILES = [...PROFILES, SOVOL_M1D].filter((p) => KLIPPER_IDS.includes(p.id));
+const KLIPPER_PROFILES = [...PROFILES, ...FLSUN_DELTAS, SOVOL_M1D].filter((p) => KLIPPER_IDS.includes(p.id));
 let profile = emulated
   ? (boardProfile ?? (klipperEngine ? KLIPPER_PROFILES.find((p) => p.id === params.get('printer')) : undefined)
     ?? PROFILES.find((p) => p.id === 'creator5pro')!)
@@ -811,6 +812,12 @@ function updateEmuReadout(e: EmulatedPrinter): void {
   const st = (klippy as KlippyTransport).statusOf('webhooks');
   // (it goes into innerHTML; a server printer sends its own)
   const state = escapeHtml(emuStage || String(st?.state ?? 'starting'));
+  if (profile.kinematics === 'delta') {
+    // the carriages' heights and the filament, from the motors' turns
+    const [a, b, c, f] = e.angles.map((v, i) => (v / (Math.PI * 2)) * (i < 3 ? profile.rotationDistance.ab : E_MM_PER_TURN));
+    readout.innerHTML = deltaReadout("1 MCU, Klipper's code", state, [a, b, c], e.livePosition(), f ?? 0, e.time);
+    return;
+  }
   const turns = e.angles.map((a) => a / (Math.PI * 2));
   readout.innerHTML = `
     <div><span>Firmware</span><b>${klipperEngine ? `${profile.id === 'creator5pro' ? 4 : 3} MCUs, Klipper's code` : '3 MCUs, emulated'}</b><small>${klipperEngine ? (profile.id === 'creator5pro' ? `${state}; ${motorsLabel}` : state) : state}</small></div>
@@ -848,14 +855,20 @@ function updateDeltaReadout(d: EmulatedDelta): void {
     <div><span>Printer time</span><b>${d.time.toFixed(1)} s</b><small>${speedText()}</small></div>`;
     return;
   }
-  readout.innerHTML = `
-    <div><span>Firmware</span><b>1 MCU</b><small>${state}</small></div>
+  readout.innerHTML = deltaReadout('1 MCU', state, [a, b, c], p, d.filament, d.time);
+}
+
+// An FLSun's: its three carriages, its nozzle, its filament (mm)
+const E_MM_PER_TURN = 4.5; // (the T1's and the V400's extruder)
+function deltaReadout(firmware: string, state: string, [a, b, c]: number[], p: ArrayLike<number>, filament: number, time: number): string {
+  return `
+    <div><span>Firmware</span><b>${firmware}</b><small>${state}</small></div>
     <div><span>Carriage A</span><b>${a.toFixed(1)} mm</b></div>
     <div><span>Carriage B</span><b>${b.toFixed(1)} mm</b></div>
     <div><span>Carriage C</span><b>${c.toFixed(1)} mm</b></div>
     <div><span>Nozzle Z</span><b>${p[2].toFixed(2)} mm</b><small>X ${p[0].toFixed(1)} Y ${p[1].toFixed(1)}</small></div>
-    <div><span>Filament</span><b>${d.filament.toFixed(1)} mm</b></div>
-    <div><span>Printer time</span><b>${d.time.toFixed(1)} s</b><small>${speedText()}</small></div>`;
+    <div><span>Filament</span><b>${filament.toFixed(1)} mm</b></div>
+    <div><span>Printer time</span><b>${time.toFixed(1)} s</b><small>${speedText()}</small></div>`;
 }
 
 // Drop G-code anywhere on the page. dragleave also fires when the pointer
@@ -1222,7 +1235,7 @@ async function showHelix(session: KlipperSession) {
   const { startHelixScreen } = await import('./helix/helixscreen');
   try {
     await startHelixScreen({
-      canvas, session, printer: profile.id as KlipperPrinter,
+      canvas, session, printer: profile.id as HelixPrinter,
       onLog: (l) => console.log('[helix]', l),
       onStage: (st) => { if (st) klippy?.console(st, 'response'); },
     });

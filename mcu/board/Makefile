@@ -18,6 +18,7 @@ src-$(CONFIG_SIM_FREQCOUNT) += simulator/freqcount.c
 src-$(CONFIG_SIM_ADXL345) += simulator/sim_adxl345.c
 src-$(CONFIG_SIM_LDC1612) += simulator/sim_ldc1612.c
 src-$(CONFIG_SIM_LIS2DW_SW) += simulator/sim_lis2dw_sw.c
+src-$(CONFIG_SIM_DELTA) += simulator/sim_delta.c simulator/sim_tmc5160.c
 src-$(CONFIG_SIM_LIS2DW) += simulator/sim_lis2dw.c
 
 # Kiln's step glue, as the GD32H7 build has it (mcu/build.sh links its

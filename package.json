@@ -14,6 +14,7 @@
     "test:mcu:foc": "node --experimental-wasm-jspi mcu/test/printer.mjs --foc",
     "test:mcu:model": "node --experimental-wasm-jspi mcu/test/printer.mjs --model",
     "test:ad5x": "node --experimental-wasm-jspi mcu/test/ad5x.mjs",
+    "test:flsun": "node --experimental-wasm-jspi mcu/test/flsun.mjs",
     "test:m1d": "node --experimental-wasm-jspi mcu/test/m1d.mjs",
     "preview": "vite preview"
   },
