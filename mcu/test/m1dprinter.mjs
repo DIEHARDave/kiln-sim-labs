@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Sovol M1D in Node: its seven boards (public/m1d/, staged from its
-// owner's backup by py/m1d/stage_m1d.sh) under its own klippy and config,
-// in lockstep, with the printer around them (src/emu/m1dworld.js). As
+// The Sovol M1D in Node: its seven boards (public/m1d/, staged by
+// py/m1d/stage_m1d.sh) under Sovol's klippy, in lockstep, with the printer around them (src/emu/m1dworld.js). As
 // ad5xprinter.mjs; needs --experimental-wasm-jspi.
 
 import fs from 'node:fs';

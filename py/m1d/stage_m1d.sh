@@ -1,11 +1,18 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The Sovol M1D for the page, from its owner's own printer: none of Sovol's
-# files are in this repository, and what this makes stays on this computer
-# (public/m1d/, git-ignored).
+# The Sovol M1D for the page, one of two ways:
 #
-#  - public/m1d/m1d-*.wasm: the seven boards' firmware, the printer's own
-#    ~/klipper (Sovol's fork) as WebAssembly (mcu/build.sh). Three builds:
+#  - without a BACKUP: Sovol's Klipper as kilnos-labs publishes it (GPLv3,
+#    KLIPPER_REPO below) with this repository's own config, py/m1d/config/.
+#    Nothing in it is from anybody's printer
+#  - with one: the owner's own printer, its Klipper and Sovol's config. None
+#    of those files are in this repository, and what this makes of them
+#    stays on this computer
+#
+# Both go to public/m1d/ (git-ignored):
+#
+#  - public/m1d/m1d-*.wasm: the seven boards' firmware, Sovol's Klipper
+#    (the backup's: its ~/klipper) as WebAssembly (mcu/build.sh). Three builds:
 #    the CAN bridge, the other STM32F407 and the five STM32F103s
 #  - public/m1d/klippy.zip, unpacked at / in place of klippy.zip when the
 #    M1D boots: its klippy, with its chelper built for Pyodide
@@ -16,21 +23,26 @@
 #  - Pyodide's numpy wheel in public/pyodide/, checked against its lock
 #    file, if it isn't there yet
 #
-# usage: py/m1d/stage_m1d.sh BACKUP [WORK]    (after py/stage.sh)
+# usage: py/m1d/stage_m1d.sh [BACKUP [WORK]]    (after py/stage.sh)
 #   BACKUP: the printer's files as a .tar.gz, from
 #           py/m1d/save_m1d.sh sovol@PRINTER
 #           (a backup of its whole disk does too: only the same files are
 #           taken out of it), or a folder it is unpacked in
-#   WORK:   where it is unpacked and built (default build/m1d); another
-#           BACKUP than the last one is unpacked and built anew
+#   WORK:   where it is unpacked and built (default build/m1d, without a
+#           BACKUP build/m1d-public); another BACKUP than the last one is
+#           unpacked and built anew
+#   KLIPPER_REPO=...: where to clone the published Klipper from
 # Needs arm-none-eabi-gcc (the real builds' dictionaries: the boards' pins
 # and constants) and docker (Emscripten).
 set -euo pipefail
-[ $# -ge 1 ] || { sed -n '2,/^set /p' "$0" | sed '$d'; exit 2; }
+case ${1:-} in -*) sed -n '2,/^set /p' "$0" | sed '$d'; exit 2 ;; esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 SIM=$(cd "$HERE/../.." && pwd)
-BACKUP=$(realpath "$1")
-W=${2:-$SIM/build/m1d}
+KLIPPER_REPO=${KLIPPER_REPO:-https://github.com/kilnos-labs/klipper-sovol-m1d.git}
+KLIPPER_REV=ab815b77f25cb4d6c81a3f7b5c8625f3b4a04cae
+BACKUP=
+[ -z "${1:-}" ] || BACKUP=$(realpath "$1")
+if [ -n "$BACKUP" ]; then W=${2:-$SIM/build/m1d}; else W=${2:-$SIM/build/m1d-public}; fi
 OUT=$SIM/public/m1d
 mkdir -p "$W" "$OUT"
 W=$(realpath "$W")
@@ -42,7 +54,9 @@ WANT=(home/sovol/klipper home/sovol/printer_data/config home/sovol/mainsail-conf
 wanted() {      # those of a folder, as a tar
     (cd "$BACKUP" && for p in "${WANT[@]}"; do [ ! -e "$p" ] || tar c --sort=name "$p"; done)
 }
-if [ -d "$BACKUP" ]; then
+if [ -z "$BACKUP" ]; then
+    FROM=$KLIPPER_REV
+elif [ -d "$BACKUP" ]; then
     FROM=$(wanted | sha256sum)
 else
     FROM=$(sha256sum < "$BACKUP")
@@ -50,7 +64,11 @@ fi
 if [ ! -d "$W/root" ] || [ "$(cat "$W/root.from" 2>/dev/null)" != "$FROM" ]; then
     rm -rf "$W/root.new"
     mkdir "$W/root.new"
-    if [ -d "$BACKUP" ]; then
+    if [ -z "$BACKUP" ]; then
+        mkdir -p "$W/root.new/home/sovol"
+        git clone -q --no-checkout "$KLIPPER_REPO" "$W/root.new/home/sovol/klipper"
+        git -C "$W/root.new/home/sovol/klipper" checkout -q --detach "$KLIPPER_REV"
+    elif [ -d "$BACKUP" ]; then
         wanted | tar xi -C "$W/root.new"
     else
         # the names start with ./ or not, as the tar was made
@@ -59,8 +77,8 @@ if [ ! -d "$W/root" ] || [ "$(cat "$W/root.from" 2>/dev/null)" != "$FROM" ]; the
         # (tar complains about the ones that aren't there: checked below)
         tar xzf "$BACKUP" -C "$W/root.new" --no-same-owner "${WANT[@]/#/$P}" || true
     fi
-    for p in klipper/klippy klipper/src printer_data/config/printer.cfg; do
-        [ -e "$W/root.new/home/sovol/$p" ] || { echo "no /home/sovol/$p in $BACKUP" >&2; exit 1; }
+    for p in klipper/klippy klipper/src ${BACKUP:+printer_data/config/printer.cfg}; do
+        [ -e "$W/root.new/home/sovol/$p" ] || { echo "no /home/sovol/$p in ${BACKUP:-$KLIPPER_REPO}" >&2; exit 1; }
     done
     # (the last backup's files, and the real builds of its Klipper)
     rm -rf "$W/root.from" "$W/root" "$W/fw"
@@ -112,15 +130,19 @@ cp "$W/chelper/c_helper.so" "$T/klippy/chelper/"
 cp "$SIM/py/greenlet.py" "$SIM/py/kiln_lockstep.py" "$SIM/py/kiln_shims.py" "$HERE"/pyodide/*.py "$T/home/pyodide/"
 echo 45000 > "$T/sys/class/thermal/thermal_zone0/temp"
 # (what its Z calibration takes the coil's temperature drift from)
-if [ -f "$H/patch/.temperature_probe" ]; then
+DRIFT=$H/patch/.temperature_probe
+[ -n "$BACKUP" ] || DRIFT=$HERE/config/temperature_probe
+if [ -f "$DRIFT" ]; then
     mkdir -p "$T/home/sovol/patch"
-    cp "$H/patch/.temperature_probe" "$T/home/sovol/patch/"
+    cp "$DRIFT" "$T/home/sovol/patch/.temperature_probe"
 fi
 # (what its klippy reads there, user_config.py; the other .ini files have the
 # owner's account)
 cp "$W/root/usr/local/etc/user_config.ini" "$T/usr/local/etc/" 2>/dev/null || true
 C=$T/home/sovol/printer_data/config
-for f in "$H"/printer_data/config/*.cfg; do
+CONFIG=$H/printer_data/config
+[ -n "$BACKUP" ] || CONFIG=$HERE/config
+for f in "$CONFIG"/*.cfg; do
     n=${f##*/}
     case $n in printer-[0-9]*) continue ;; esac # (Klipper's own copies)
     if [ -L "$f" ]; then

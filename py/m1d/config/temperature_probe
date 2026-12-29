@@ -1,0 +1,15 @@
+# How the bed probe drifts with its temperature, as Sovol's Z calibration
+# reads it: frequency (Hz), Hz/C, Hz/C^2, nearest the bed first. The
+# simulator's coil doesn't drift
+[temperature_probe eddy]
+drift_calibration =
+  5878000.0, 0.0, 0.0
+  5846000.0, 0.0, 0.0
+  5821000.0, 0.0, 0.0
+  5803000.0, 0.0, 0.0
+  5789000.0, 0.0, 0.0
+  5778000.0, 0.0, 0.0
+  5769000.0, 0.0, 0.0
+  5762000.0, 0.0, 0.0
+  5757000.0, 0.0, 0.0
+drift_calibration_min_temp = 20.0

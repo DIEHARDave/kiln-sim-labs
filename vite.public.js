@@ -1,6 +1,6 @@
 // public/ in an ordinary build (dist/), without what may not be published:
-// public/m1d/ is Sovol's klippy and its owner's config, from their own
-// printer (py/m1d/stage_m1d.sh). The dev server has it all. (kilnos.org's
+// public/m1d/ can be Sovol's klippy and config from its owner's own printer
+// (py/m1d/stage_m1d.sh BACKUP). The dev server has it all. (kilnos.org's
 // build takes nothing of public/ by itself: vite.site.config.ts.)
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.

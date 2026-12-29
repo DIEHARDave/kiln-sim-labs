@@ -541,20 +541,32 @@ there (home X in the page, or `SET_KINEMATIC_POSITION`).
 
 The M1D (`?printer=m1d`) runs in the tab like the Creator 5 and the AD5X:
 Klipper's own MCU code in WebAssembly, klippy in Pyodide, in lockstep. It
-isn't on Kiln OS: both are Sovol's fork, with Sovol's config, and neither is
-in this repository or on kilnos.org. They come from your own printer and
-stay on your computer (`public/m1d/`, git-ignored, and left out of
-`npm run build`):
+isn't on Kiln OS but on Sovol's fork of Klipper, which kilnos-labs
+publishes (https://github.com/kilnos-labs/klipper-sovol-m1d, GPLv3):
+
+    py/stage.sh && py/m1d/stage_m1d.sh
+
+clones it, builds the boards (docker with Emscripten; `arm-none-eabi-gcc` for
+the real builds' dictionaries) and packs klippy, all into `public/m1d/`
+(git-ignored). Without the files the page says what is missing.
+
+The config is this repository's own, `py/m1d/config/`: the printer's pins,
+currents and distances, with macros written for the simulator. Sovol's has no
+license, so none of it is here. Ours homes, levels, changes nozzles, loads and
+unloads filament (`LOAD_FILAMENT`, `UNLOAD_FILAMENT`) and prints
+(`START_PRINT`, `END_PRINT`, pause, resume, cancel); it has no camera
+calibration, copy or mirror prints, or resume after a power cut. Don't put it
+on a real M1D.
+
+Your own printer's Klipper and config run too, and stay on your computer
+(`npm run build` leaves `public/m1d/` out):
 
     py/m1d/save_m1d.sh sovol@PRINTER
-    py/stage.sh && py/m1d/stage_m1d.sh m1d.tar.gz
+    py/m1d/stage_m1d.sh m1d.tar.gz
 
 `py/m1d/save_m1d.sh` copies only what is needed, into `m1d.tar.gz`:
 `~/klipper`, the config's `.cfg` files and the screen's filament settings, no
-passwords or account. `py/m1d/stage_m1d.sh` builds the boards from them (docker
-with Emscripten; `arm-none-eabi-gcc` for the real builds' dictionaries) and
-packs klippy. Add-ons put on the printer since are left out. Without the
-files the page says what is missing.
+passwords or account. Add-ons put on the printer since are left out.
 
 Its seven boards are three builds: the USB-to-CAN bridge and the motion
 board (STM32F407) and five STM32F103s, two of them the toolheads. They sit

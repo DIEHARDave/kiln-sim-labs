@@ -35,10 +35,10 @@ DICTS=
 DEST=${DEST:-$HERE/../src/mcu/wasm}
 BOARDS=("$@")
 [ ${#BOARDS[@]} -gt 0 ] || BOARDS=(main eboard heater level adxl)
-# The Sovol M1D's boards come from its owner's backup, so they are never in
-# this repository: M1D is the folder py/m1d/stage_m1d.sh made of it, with
-# its Klipper tree and the real builds' config and dictionary (fw/). Seven
-# boards, three
+# The Sovol M1D's boards run Sovol's Klipper, which isn't in this
+# repository: M1D is the folder py/m1d/stage_m1d.sh made, with that Klipper
+# (the published one, or a printer's own from its owner's backup) and the
+# real builds' config and dictionary (fw/). Seven boards, three
 # builds: the CAN bridge, the other STM32F407 and the five STM32F103s
 case " ${BOARDS[*]} " in
     *" m1d-"*)
