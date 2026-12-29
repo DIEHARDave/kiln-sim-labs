@@ -1301,7 +1301,8 @@ static void motion_gpio(int port, uint32_t old_odr)
         double mm = x->rotation_distance / (200.0 * usteps);
         x->pos += dir == x->up_level ? mm : -mm;
         x->steps++;
-        t->mscnt = (t->mscnt + (dir ? 1 : -1) * (int)(256 / usteps)) & 1023;
+        /* up with the dir pin low, as Klipper takes it (klippy/extras/tmc.py) */
+        t->mscnt = (t->mscnt + (dir ? -1 : 1) * (int)(256 / usteps)) & 1023;
         t->step_interval_ns = now - t->last_step_ns;
         t->last_step_ns = now;
         moved = true;
