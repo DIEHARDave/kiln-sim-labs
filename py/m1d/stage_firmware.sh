@@ -33,7 +33,11 @@ CONFIG=${3:-$HERE/$([ -n "$SOVOL" ] && echo config || echo stock)}
 cp "$ID" "$T/chipid.c"
 
 build() {       # BOARD CHIP ID_BYTE
-    local menu=MMENU chip="CONFIG_MACH_STM32$2=y"
+    # (behind the board's boot loader: 32 KiB on the F407s, 8 KiB on the
+    # F103s, said here so that a change of Klipper's defaults can't move it)
+    local menu=MMENU start=8000 at=0x8008000 chip="CONFIG_MACH_STM32$2=y"
+    [ "$2" = F407 ] || { start=2000; at=0x8002000; }
+    chip+=$'\n'"CONFIG_STM32_FLASH_START_$start=y"
     # the bridge's USB on PA11/PA12, every board's CAN on PB8/PB9 at 1 Mbit
     [ "$1" != mcu ] || { menu=CMENU; chip+=$'\nCONFIG_STM32_USBCANBUS_PA11_PA12=y'; }
     if [ -n "$SOVOL" ]; then
@@ -46,6 +50,8 @@ build() {       # BOARD CHIP ID_BYTE
         "CONFIG_STM32_${menu}_CANBUS_PB8_PB9=y" CONFIG_CANBUS_FREQUENCY=1000000 > "$T/k/.config"
     { make -C "$T/k" olddefconfig && make -C "$T/k" clean && make -C "$T/k" -j"$(nproc)"; } > "$T/$1.log" 2>&1 \
         || { tail -20 "$T/$1.log" >&2; exit 1; }
+    grep -qx "CONFIG_FLASH_APPLICATION_ADDRESS=$at" "$T/k/.config" \
+        || { echo "$1: not linked for $at" >&2; exit 1; }
     cp "$T/k/out/klipper.bin" "$OUT/$1.bin"
     cp "$T/k/out/klipper.dict" "$OUT/$1.dict"
     echo "$1: $(stat -c %s "$OUT/$1.bin") bytes"

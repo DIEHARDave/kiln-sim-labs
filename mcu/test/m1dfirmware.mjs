@@ -22,11 +22,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadPyodide } from 'pyodide';
 import { setupKlippyHost } from '../../src/emu/klippyhost.js';
 import { M1D_QEMU, M1dBoard, M1dBus, M1dQemuWorld } from '../../src/emu/m1dqemu.js';
 
-const SIM = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
+const SIM = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const args = process.argv.slice(2);
 const dir = args[0] && fs.existsSync(path.join(args[0], 'mcu.bin')) ? args.shift() : path.join(SIM, 'build/m1d-firmware');
 const lines = args.length ? args : ['G28', 'QUAD_GANTRY_LEVEL', 'M109 S200', 'M104 S0'];
