@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Sovol M1D from boot to a filament in its changer: homing, the gantry
 // leveled on the bed probe, nozzles taken from their docks and put back, the
-// feeder. npm run test:m1d, once py/m1d/stage_m1d.sh has staged a printer's
-// files (without them there is nothing to run).
+// feeder. npm run test:m1d, once py/m1d/stage_m1d.sh has made public/m1d/
+// (without it there is nothing to run).
 
 import assert from 'node:assert/strict';
 import { staged, startPrinter } from './m1dprinter.mjs';
@@ -48,11 +48,14 @@ for (const tool of [1, 2, 0, 1]) {
     assert.deepEqual(p.world.state().docked, [1, 2, 3, 4, 5, 6].map((n) => n !== tool), 'the docks');
   }
 }
-await run('_AUX_PREHEAT N=1 T=200');
-await run('_FLEXIBL_LOAD_FILAMENT');
+// (with Sovol's configuration the macros behind its screen's buttons, with
+// the simulator's own, py/m1d/config, that one's)
+const sovols = p.look("printer.lookup_object('gcode_macro _FLEXIBL_LOAD_FILAMENT', None) is not None");
+if (sovols) await run('_AUX_PREHEAT N=1 T=200');
+await run(sovols ? '_FLEXIBL_LOAD_FILAMENT' : 'LOAD_FILAMENT TEMP=200');
 const inTube = p.world.state().lanes[0];
 assert.ok(inTube > 1250, `T1's filament at the head: ${inTube} mm in`);
-await run('_FLEXIBL_UNLOAD_FILAMENT');
+await run(sovols ? '_FLEXIBL_UNLOAD_FILAMENT' : 'UNLOAD_FILAMENT TEMP=200');
 assert.ok(p.world.state().lanes[0] < 200, 'and back in the feeder');
 await run('FIRMWARE_RESTART');
 await p.wait(20);

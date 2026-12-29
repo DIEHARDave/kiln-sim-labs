@@ -141,10 +141,10 @@ const ad5x: KlipperPrinterSetup = {
   },
 };
 
-// The Sovol M1D on Sovol's own Klipper: nothing of it is in this repository
-// or on kilnos.org. py/m1d/stage_m1d.sh makes public/m1d/ from the
-// owner's printer, so its files are fetched by name, not imported. Its
-// seven boards are three builds, on a CAN bus
+// The Sovol M1D on Sovol's own Klipper, which isn't in this repository or on
+// kilnos.org: py/m1d/stage_m1d.sh makes public/m1d/ from its published
+// source, or from the owner's printer, so its files are fetched by name, not
+// imported. Its seven boards are three builds, on a CAN bus
 const M1D_FILES = new URL(`${import.meta.env.BASE_URL}m1d/`, self.location.origin).href;
 const m1d: KlipperPrinterSetup = {
   zip: `${M1D_FILES}klippy.zip`,
@@ -156,7 +156,7 @@ const m1d: KlipperPrinterSetup = {
     const r = await fetch(`${M1D_FILES}BUILD.txt`, { cache: 'no-store' }).catch(() => null);
     if (r?.ok && (await r.text()).startsWith('m1d-')) return null;
     return "the M1D runs Sovol's own Klipper, which the simulator doesn't come with. "
-      + 'py/m1d/save_m1d.sh and py/m1d/stage_m1d.sh take it from your printer (README.md, "The Sovol M1D")';
+      + 'py/m1d/stage_m1d.sh fetches and builds it (README.md, "The Sovol M1D")';
   },
   boards: () => M1D_BOARDS.map(({ name, build, uuid }) => ({
     name, uuid,

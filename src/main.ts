@@ -54,7 +54,7 @@ const params = new URLSearchParams(location.search);
 // touchscreen (?screen=helix). ?engine=sim is the simulated printer (the
 // TypeScript engine, any printer), as is any other ?printer=; ?screen=sim
 // the sim's own touchscreen on Klipper
-// (the Sovol M1D runs its own Klipper, from its owner's backup: not on
+// (the Sovol M1D runs its own Klipper, py/m1d/stage_m1d.sh: not on
 // kilnos.org, which has none of its files)
 const KLIPPER_ALL: KlipperPrinter[] = import.meta.env.VITE_SITE === '1' ? ['creator5pro', 'ad5x'] : ['creator5pro', 'ad5x', 'm1d'];
 const KLIPPER_IDS: readonly string[] = KLIPPER_ALL;
