@@ -36,9 +36,8 @@ export function showPick(klipper: boolean, search = location.search): void {
   const light = document.createElement('p');
   light.append('Lighter and quicker to open, without Klipper: ');
   let lights = 0;
-  // (the M1D has no simulated engine, and kilnos.org none of its files)
-  const m1d = klipper && import.meta.env.VITE_SITE !== '1' ? [SOVOL_M1D] : [];
-  // (nor have the FLSuns a simulated engine)
+  // (the M1D and the FLSuns have no simulated engine)
+  const m1d = klipper ? [SOVOL_M1D] : [];
   const deltas = klipper ? FLSUN_DELTAS : [];
   for (const p of [...PROFILES, ...deltas, ...m1d]) {
     const real = klipper && p.id in DEVICES;

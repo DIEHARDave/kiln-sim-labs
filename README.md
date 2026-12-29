@@ -572,13 +572,14 @@ there (home X in the page, or `SET_KINEMATIC_POSITION`).
 The M1D (`?printer=m1d`) runs in the tab like the Creator 5 and the AD5X:
 Klipper's own MCU code in WebAssembly, klippy in Pyodide, in lockstep. It
 isn't on Kiln OS but on Sovol's fork of Klipper, which kilnos-labs
-publishes (https://github.com/kilnos-labs/klipper-sovol-m1d, GPLv3):
+publishes (https://github.com/kilnos-labs/klipper-sovol-m1d, GPLv3).
+`src/m1d/` has it built, so a fresh clone and kilnos.org run it as they are.
+To build it again (another revision, or `py/kiln_lockstep.py` changed):
 
     py/stage.sh && py/m1d/stage_m1d.sh
 
 clones it, builds the boards (docker with Emscripten; `arm-none-eabi-gcc` for
-the real builds' dictionaries) and packs klippy, all into `public/m1d/`
-(git-ignored). Without the files the page says what is missing.
+the real builds' dictionaries) and packs klippy, all into `src/m1d/`.
 
 The config is this repository's own, `py/m1d/config/`: the printer's pins,
 currents and distances, with macros written for the simulator. Sovol's has no
@@ -588,8 +589,9 @@ unloads filament (`LOAD_FILAMENT`, `UNLOAD_FILAMENT`) and prints
 calibration, copy or mirror prints, or resume after a power cut. Don't put it
 on a real M1D.
 
-Your own printer's Klipper and config run too, and stay on your computer
-(`npm run build` leaves `public/m1d/` out):
+Your own printer's Klipper and config run too, and stay on your computer.
+They go into `public/m1d/` (git-ignored), which the dev server's page takes
+instead when it's there, and which no build takes along:
 
     py/m1d/save_m1d.sh sovol@PRINTER
     py/m1d/stage_m1d.sh m1d.tar.gz
@@ -614,10 +616,12 @@ chamber heater (out, on a new one) and the feeder.
 
 `node --experimental-wasm-jspi mcu/test/m1d.mjs` homes it, levels the
 gantry, changes nozzles and loads a filament without the page
-(`npm run test:m1d`; it needs the staged files).
+(`npm run test:m1d`).
 
 Its touchscreen is upstream HelixScreen, which knows the printer
-(`PRINTER=m1d helix/build.sh`, `PRINTER=m1d py/stage_helix.sh`).
+(`PRINTER=m1d helix/build.sh`, `PRINTER=m1d py/stage_helix.sh`). On
+kilnos.org it's the sim's own until HelixScreen's release has the M1D's build
+(`helix/README.md`).
 
 Not here: Sovol's own touchscreen program, and its nozzle calibration by
 camera. The bus carries every frame at once and in order: no arbitration, no
@@ -752,7 +756,8 @@ Two licenses, by directory; each file says which in its header
 - **Everything outside `qemu/`**: GNU GPL v3 or later (`LICENSE`): the
   page, the simulated printer, klippy's lockstep host (`py/`, with
   Klipper's klippy, GPLv3), the spikes. The committed WebAssembly builds
-  come from GPLv3 sources: `src/mcu/wasm/` from Klipper, `src/motor/wasm/`
+  come from GPLv3 sources: `src/mcu/wasm/` from Klipper, `src/m1d/` from
+  Sovol's fork of it, `src/motor/wasm/`
   from Kiln OS's step glue with SimpleFOC (MIT) compiled in; their
   `BUILD.txt` says which versions.
 - **`qemu/`**: the emulated boards are QEMU machines, so this directory

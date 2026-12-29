@@ -23,6 +23,7 @@ import { klipperSupported, startKlipperSession, type KlipperSession } from './em
 import { NOZZLE_SIZES, nozzleSize } from './emu/nozzle.js';
 import type { KlipperPrinter } from './emu/device';
 import { helixSupported, type HelixPrinter } from './helix/helixscreen';
+import helixSums from '../helix/SHA256SUMS?raw';
 import { ensureIsolated, isolationReloadPending } from './coi';
 import { isChristmas } from './xmas/season';
 import { showSleigh } from './xmas/sleigh';
@@ -54,13 +55,15 @@ const params = new URLSearchParams(location.search);
 // touchscreen (?screen=helix; the FLSuns have no build of it yet: the sim's). ?engine=sim is the simulated printer (the
 // TypeScript engine, any printer), as is any other ?printer=; ?screen=sim
 // the sim's own touchscreen on Klipper
-// (the Sovol M1D runs its own Klipper, py/m1d/stage_m1d.sh: not on
-// kilnos.org, which has none of its files)
-const KLIPPER_ALL: KlipperPrinter[] = import.meta.env.VITE_SITE === '1' ? ['creator5pro', 'ad5x', 'flsunt1', 'flsunv400'] : ['creator5pro', 'ad5x', 'flsunt1', 'flsunv400', 'm1d'];
+// (the Sovol M1D runs Sovol's Klipper, py/m1d/stage_m1d.sh)
+const KLIPPER_ALL: KlipperPrinter[] = ['creator5pro', 'ad5x', 'flsunt1', 'flsunv400', 'm1d'];
 const KLIPPER_IDS: readonly string[] = KLIPPER_ALL;
 const engineParam = params.get('engine')
   ?? (params.has('printer') && !KLIPPER_IDS.includes(params.get('printer')!) ? 'sim' : 'klipper');
-const noHelix = engineParam === 'klipper' && FLSUN_DELTAS.some((p) => p.id === params.get('printer'));
+// (kilnos.org has the builds of the release helix/RELEASE names: the M1D's
+// screen is the sim's until its build is in one)
+const noHelix = engineParam === 'klipper' && (FLSUN_DELTAS.some((p) => p.id === params.get('printer'))
+  || (import.meta.env.VITE_SITE === '1' && params.get('printer') === 'm1d' && !helixSums.includes(' helix-screen-m1d.wasm')));
 const screenParam = noHelix ? 'sim' : params.get('screen') ?? (engineParam === 'klipper' ? 'helix' : 'sim');
 // HelixScreen needs shared memory: on a host that doesn't isolate the page,
 // isolate it first (a service worker and a reload: src/coi.ts). Until
@@ -164,6 +167,7 @@ printer.onReset = () => scene.resetPart();
 
 const screenHost = document.getElementById('screen') as HTMLElement;
 const panel = new Panel(screenHost, transport, {
+  title: profile.id === 'm1d' ? profile.name : undefined, // (not on Kiln OS)
   // on Klipper, another printer is the simulated one: a new page; on the
   // emulated boards (QEMU), the printers they boot
   profiles: (klipperEngine ? [...PROFILES, ...KLIPPER_PROFILES.filter((p) => !PROFILES.includes(p))] : emulated ? EMULATED_PROFILES : PROFILES).map((p) => ({ id: p.id, name: p.name })),
