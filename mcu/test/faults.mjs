@@ -7,7 +7,7 @@
 
 import { startPrinter } from './c5printer.mjs';
 
-const PARTS = ['nozzle-out', 'nozzle-out-idle', 'missing-tool', 'no-grip', 'heater-dead', 'heater-stuck', 'sensor-open', 'sensor-loose', 'bed-dead', 'filament-stuck', 'filament-runout'];
+const PARTS = ['nozzle-out', 'nozzle-out-idle', 'missing-tool', 'no-grip', 'heater-dead', 'heater-stuck', 'sensor-open', 'sensor-loose', 'bed-dead', 'filament-stuck', 'filament-runout', 'hands', 'filament-change'];
 const what = process.argv.slice(2);
 if (!what.length) {
   // each in a process of its own: one Python to a process
@@ -39,6 +39,44 @@ if (part === 'missing-tool' || part === 'no-grip') {
   const e = error(await p.do('SELECT_TOOL T=1'));
   check(e && p.world.heldTool() === -1, `the tool change stops: ${e}`);
   check(!p.world.collisions.length, `the carriage hits nothing (${p.world.collisions.join('; ')})`);
+}
+if (part === 'hands') {
+  // what a visitor's hands do to a toolhead (world.js hand()), as the printer sees it
+  const p = await printer();
+  const w = p.world, dock = async (i) => { await p.wait(1); return error(await p.do(`SELECT_TOOL T=${i}`, 60)); };
+  check(!w.hand('wipe', 1) && /off its dock/.test(w.handNote), `in its dock nothing can be done to it: ${w.handNote}`);
+  check(w.hand('take', 1), 'T1 off its dock');
+  await p.do('G28');
+  check(/T1/.test(await dock(1)), 'the printer notices that T1 is gone');
+  w.faults.dirty = [0, 0.15, 0, 0];
+  check(!w.hand('wipe', 1) && /hard/.test(w.handNote), `cold, the plastic stays: ${w.handNote}`);
+  p.host.gcode('KILN_TOOL_TEMP T=1 S=220');
+  await p.wait(60);
+  check(hot(p, 1) > 200 && w.hand('wipe', 1) && !w.faults.dirty[1], `it heats in the hand (${hot(p, 1).toFixed(0)} C) and is wiped`);
+  await p.do('KILN_TOOL_TEMP T=1 S=0');
+  check(w.hand('back', 1) && !w.hands().inHand.length, 'back in its dock');
+  await p.do('G28');
+  const e = await dock(1);
+  check(!e && w.heldTool() === 1, `the printer picks it up again ${e}`);
+  check(!w.hand('take', 1) && /carriage/.test(w.handNote), `the carriage doesn't let go: ${w.handNote}`);
+  check(!w.collisions.length, `nothing was hit (${w.collisions.join('; ')})`);
+}
+if (part === 'filament-change') {
+  // T1: cut with the lever, pulled out, the new one pushed in, LOAD_FILAMENT
+  const p = await printer();
+  const w = p.world, f = w.filaments[1], NEW = { color: 0x0000ff, type: 'PETG' };
+  const seen = async () => { await p.wait(2); return p.host.status?.('filament_switch_sensor filament_t1')?.filament_detected ?? f.atSwitch; };
+  check(!w.hand('pull', 1) && /Cut it first/.test(w.handNote), `cold it doesn't come out whole: ${w.handNote}`);
+  check(w.hand('cut', 1) && w.hand('pull', 1), 'cut and pulled out');
+  check(!(await seen()), 'its switch says so');
+  const e = error(await p.do('LOAD_FILAMENT T=1', 400));
+  check(f.out === 0, `loading without filament puts nothing out ${e}`);
+  await p.do('UNSELECT_TOOL', 120);
+  check(!w.hand('feed', 1, NEW) && /tube/.test(w.handNote), `docked it doesn't go in: ${w.handNote}`);
+  check(w.hand('take', 1) && w.hand('feed', 1, NEW) && w.hand('back', 1) && await seen(), 'in the hand it does; back in its dock');
+  const l = error(await p.do('LOAD_FILAMENT T=1', 400));
+  check(!l && f.out > 60, `LOAD_FILAMENT: ${f.out.toFixed(0)} mm out ${l}`);
+  check(f.old < 0.05, `the old color is gone: ${(f.old * 100).toFixed(1)} % left`);
 }
 if (['heater-dead', 'heater-stuck', 'sensor-open', 'sensor-loose', 'bed-dead'].includes(part)) {
   const p = await printer();

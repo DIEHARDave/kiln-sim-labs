@@ -9,6 +9,7 @@
 
 import { AT_DOCK_MM, DOCKS, SWEEP_MM, collision } from './c5docks.js';
 import { C5Sense } from './c5sense.js';
+import { C5Filament, SPOOLS } from './c5filament.js';
 import { HeadPath, RecentMotion } from './headpath.js';
 
 const TAU = Math.PI * 2;
@@ -68,6 +69,13 @@ export function bedSurface(x, y) {
   return 0.06 * u - 0.04 * v + 0.08 * (u * u + v * v) - 0.05;
 }
 
+// By hand (hand()): the least a nozzle must be to wipe plastic off it (C),
+// and what a print leaves on a tip (mm longer; assumed) once this much
+// filament went through (mm) and the tool is back in its dock
+const WIPE_C = 150;
+const DIRT_MM = 0.15;
+const DIRT_AFTER_MM = 20;
+
 export class C5World {
   /**
    * @param {object} o
@@ -84,11 +92,12 @@ export class C5World {
    *   (dirty, belts: c5sense.js; carriage: put back [x, y] mm off, so X and Y home that far from before)
    * @param {boolean} [o.forward]  keep the toolhead board's events for takeEboardEvents()
    * @param {{ update(): void }} [o.thermal]  the heaters, for boards that don't model them (thermal.js)
+   * @param {boolean} [o.wear]  printing leaves plastic on a nozzle's tip, until it is wiped by hand
    * @param {boolean} [o.probe]  drive the toolhead's probe frequency (boards with Kiln's frequency counter)
    * @param {boolean} [o.path]  keep the head's path and filament for takePath() (needs the heater board:
    *   the extruder's steps are counted with the tool changer's), and its last seconds for recentMotion()
    */
-  constructor({ main, eboard, heater, level, origin = [155, 130, 10], rd = { a: 40.318, b: 40.484, z: 8 / 2.4 },
+  constructor({ main, eboard, heater, level, wear = false, origin = [155, 130, 10], rd = { a: 40.318, b: 40.484, z: 8 / 2.4 },
                 docks = DOCKS.map((d) => [...d]), faults = {}, forward = false, thermal, probe = false, path = false }) {
     this.thermal = thermal;
     this.probe = probe;
@@ -105,14 +114,20 @@ export class C5World {
     // the tool changer: carriage positions at the four docks (the first
     // unit's, docs/creator5/stock-klipper.md), each tool in its dock
     this.docks = docks;
-    this.tools = docks.map(() => ({ held: false, released: null }));
+    this.tools = docks.map(() => ({ held: false, released: null, usedAt: 0 }));
     // faults to test with: noGrip (closing the grip takes no tool),
     // missing: [n...] (those docks are empty)
     this.faults = { noGrip: false, missing: [], ...faults };
     if (thermal) thermal.faults = this.faults;
+    this.wear = wear;
+    this.handNote = ''; // why the last thing asked of hand() didn't work
     this.sense = new C5Sense({ main, eboard, level, faults: this.faults });
     this.grip = { mm: 0, dir: 1 };
-    this.extruder = { mm: 0, dir: 1, encoderAt: 0, level: [0, 0, 0, 0] };
+    this.extruder = { mm: 0, dir: 1, at: 0 };
+    // each tool's filament, and its motion sensor: mm the wheel moved, its level
+    this.filaments = docks.map((_, i) => new C5Filament(SPOOLS[i] ?? SPOOLS[0]));
+    this.wheels = docks.map(() => ({ mm: 0, at: 0, level: 0 }));
+    this.plastic = 0; // mm of filament out of the nozzles, all told
     this.updates = 0;
     this.log = [];
     this.collisions = [];
@@ -157,7 +172,8 @@ export class C5World {
       else if (port === GRIP_STEP.port && index === GRIP_STEP.pin && value) {
         this.grip.mm += this.grip.dir * GRIP_MM_PER_STEP;
       } else if (port === E_DIR.port && index === E_DIR.pin) this.extruder.dir = value ? 1 : -1;
-      else if (port === E_STEP.port && index === E_STEP.pin && value) {
+      else if (port === E_STEP.port && index === E_STEP.pin) {
+        // a step on each edge: its TMC2209 with Klipper's optimized steps
         this.extruder.mm += this.extruder.dir * E_MM_PER_STEP;
       }
     }
@@ -199,10 +215,12 @@ export class C5World {
       const missing = this.faults.missing.includes(i);
       if (!t.held && closed && atDock && t.released !== true && !this.faults.noGrip && !missing) {
         t.held = true;
+        t.usedAt = this.extruder.mm;
         this.log.push(`T${i} gripped at its dock`);
       } else if (t.held && !closed && atDock) {
         t.held = false;
         t.released = true; // grip switch stays closed until the carriage leaves
+        if (this.wear && this.extruder.mm - t.usedAt > DIRT_AFTER_MM) this._dirt()[i] = DIRT_MM;
         this.log.push(`T${i} released in its dock`);
       }
       if (t.released && !atDock) t.released = null;
@@ -215,23 +233,93 @@ export class C5World {
       const gripped = t.held || t.released === true;
       this._set(`dock${i}`, this.heater, DOCK_SWITCH[i], inDock);
       this._set(`grip${i}`, this.heater, GRIP_SWITCH[i], gripped);
-      if (this.faults.runout) this._set(`filament${i}`, this.heater, FILAMENT[i], !this.faults.runout.includes(i));
+      if (this.faults.runout?.includes(i)) this.filaments[i].runOut();
+      this._set(`filament${i}`, this.heater, FILAMENT[i], this.filaments[i].atSwitch);
     });
     this._set('gripEnd', this.eboard, GRIP_ENDSTOP, this.grip.mm <= 0);
-    // the held tool's filament moves with the motor: its encoder turns
-    const e = this.extruder, held = this.heldTool();
-    while (Math.abs(e.mm - e.encoderAt) >= ENCODER_MM) {
-      e.encoderAt += Math.sign(e.mm - e.encoderAt) * ENCODER_MM;
-      if (held >= 0 && !this.faults.stuck?.includes(held) && !this.faults.runout?.includes(held)) {
-        e.level[held] ^= 1;
-        this.heater.setInput(ENCODER[held].port, ENCODER[held].pin, e.level[held]);
-      }
+    // the held tool's filament moves with the motor, and its motion sensor's
+    // wheel with the filament; a tangle (stuck) holds both
+    const e = this.extruder, held = this.heldTool(), turned = e.mm - e.at;
+    e.at = e.mm;
+    if (held < 0 || !turned || this.faults.stuck?.includes(held)) return;
+    const f = this.filaments[held], before = f.out, w = this.wheels[held];
+    w.mm += f.extrude(turned, this.thermal ? this.thermal.temps().hotends[held] : 210);
+    this.plastic += f.out - before;
+    while (Math.abs(w.mm - w.at) >= ENCODER_MM) {
+      w.at += Math.sign(w.mm - w.at) * ENCODER_MM;
+      w.level ^= 1;
+      this.heater.setInput(ENCODER[held].port, ENCODER[held].pin, w.level);
     }
   }
 
   /** The build plate on the bed, or taken off (the alignment bowl is under it) */
   setPlate(on) {
     this.sense.plate = !!on;
+  }
+
+  _dirt() {
+    this.faults.dirty ??= this.tools.map(() => 0);
+    return this.faults.dirty;
+  }
+
+  /**
+   * Somebody's hands on tool i: 'take' it off its dock, put it 'back';
+   * in the hand: 'wipe' its nozzle, pull the nozzle 'out', push it 'in';
+   * anywhere, with the lever on its side: 'cut' the filament, 'pull' it out,
+   * 'feed' it spool's (c5filament.js)
+   * @param {string} what
+   * @param {number} i
+   * @param {{color: number, type: string} | null} [spool]
+   * @returns {boolean} done; if not, handNote says why
+   */
+  hand(what, i, spool = null) {
+    const f = this.faults, t = this.tools[i];
+    const inHand = f.missing.includes(i);
+    const out = !!f.nozzleOut?.includes(i);
+    const no = (why) => { this.handNote = why; return false; };
+    if (!t) return no('No such toolhead.');
+    if (what === 'feed' && !t.held && !inHand) {
+      // (the printer's owner)
+      return no('In its dock the tube bends too sharply: the filament does not go in. Take the toolhead off its dock first.');
+    }
+    if (what === 'cut' || what === 'pull' || what === 'feed') {
+      const done = this.filaments[i].hand(what, this.thermal?.temps().hotends[i] ?? 25, spool);
+      if (done && what === 'feed') f.runout = f.runout?.filter((n) => n !== i);
+      return no(this.filaments[i].note) || done;
+    }
+    if (what === 'take') {
+      if (inHand) return no('You have it already.');
+      if (t.held || t.released) return no('The carriage holds it.');
+      f.missing = [...f.missing, i];
+    } else if (!inHand) {
+      return no('Take it off its dock first.');
+    } else if (what === 'back') {
+      f.missing = f.missing.filter((n) => n !== i);
+    } else if (what === 'wipe') {
+      if (out) return no('Its nozzle is out.');
+      const c = this.thermal?.temps().hotends[i] ?? 0;
+      if (c < WIPE_C) return no(`At ${Math.round(c)} °C the plastic is hard: it comes off only while the nozzle is hot.`);
+      this._dirt()[i] = 0;
+    } else if (what === 'out' && !out) {
+      if (!this.filaments[i].pullNozzle()) return no(this.filaments[i].note);
+      f.nozzleOut = [...(f.nozzleOut ?? []), i];
+    } else if (what === 'in' && out) {
+      f.nozzleOut = f.nozzleOut.filter((n) => n !== i);
+    } else {
+      return no('');
+    }
+    this.handNote = '';
+    return true;
+  }
+
+  /** For the page: the tools in somebody's hand, nozzles out, plastic on the tips (mm), temperatures (C) */
+  hands() {
+    const f = this.faults;
+    return {
+      inHand: [...f.missing], nozzleOut: [...(f.nozzleOut ?? [])], dirty: this.tools.map((_, i) => f.dirty?.[i] ?? 0),
+      temps: this.thermal ? this.thermal.temps().hotends.slice() : [], note: this.handNote,
+      filaments: this.filaments.map((x) => x.state()),
+    };
   }
 
   /** The tool on the carriage (0-3), or -1 */
@@ -278,7 +366,9 @@ export class C5World {
     if (this.path) {
       const [, , z] = this.position();
       const t = this.main.parkTime() / 1e9;
-      this.path.add(t, x, y, z, this.extruder.mm);
+      // lines where plastic comes out, in its color (the page: emuprinter.ts)
+      const held = this.heldTool();
+      this.path.add(t, x, y, z, this.plastic, held < 0 ? 0 : this.filaments[held].color);
       this.recent.add(t, x, y);
     }
   }

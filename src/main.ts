@@ -237,6 +237,17 @@ if (plateButton && klipperEngine && profile.id === 'creator5pro') {
   });
 }
 
+// ... and on its toolheads (loaded only for this printer)
+let hands: import('./view/hands.ts').HandsPanel | null = null;
+if (klipperEngine && profile.id === 'creator5pro') {
+  void import('./view/hands.ts').then(({ HandsPanel }) => {
+    hands = new HandsPanel({
+      view: document.getElementById('view') as HTMLCanvasElement, camera: scene.camera,
+      tools: () => scene.toolheads(), act: (what, tool, spool) => ksession?.hand(what, tool, spool),
+    });
+  });
+}
+
 // On Kiln's Klipper the head is where the world puts it, the motion the
 // world just recorded; the simulated printer has its planner's
 const recordedMotion: MotionSource = {
@@ -1120,6 +1131,7 @@ if (klipperEngine && follower && klippy && !reloading && !powerOff) {
         emu.setWorld(w.time, w.position);
         emu.ingestEboard(w.events);
         emu.activeTool = w.tool;
+        if (w.hands) { emu.pathColors = true; scene.setHands(w.hands); hands?.update(w.hands, w.tool); }
       },
     });
     const [cx, cy] = bedCenter(profile);

@@ -7,6 +7,7 @@
 
 import type { FromKlipper, ToKlipper } from './klipper.worker';
 import type { KlipperPrinter } from './device.ts';
+import type { HandAction, Spool } from './klipperprinters.ts';
 import type { Status } from '../sim/moonraker';
 import type { DiskFiles } from './disk';
 
@@ -37,6 +38,8 @@ export interface KlipperSession {
   setPaused(paused: boolean): void;
   /** The build plate on the bed or taken off (the Creator 5) */
   setPlate(on: boolean): void;
+  /** Hands on a toolhead (the Creator 5) */
+  hand(what: HandAction, tool: number, spool?: Spool): void;
   /** Charge klippy's work to the printer's clock as on this host ('t1', 'v400'), or not */
   setHost(host: string | null): void;
   /** A change made by hand on the Peripherals card (the M1D: m1dworld.js, set()) */
@@ -92,6 +95,7 @@ export function startKlipperSession(o: KlipperSessionOptions): KlipperSession {
     setSpeed: (speed) => send({ kind: 'speed', speed }),
     setPaused: (paused) => send({ kind: 'pause', paused }),
     setPlate: (on) => send({ kind: 'plate', on }),
+    hand: (what, tool, spool) => send({ kind: 'hand', what, tool, spool }),
     setHost: (host) => send({ kind: 'host', host }),
     setWorld: (change) => send({ kind: 'world-set', change }),
     powerOff: () => new Promise((resolve) => {

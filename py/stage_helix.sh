@@ -26,6 +26,9 @@ OUT=$SIM/public/helix
 B=$HELIX/build/wasm
 mkdir -p "$OUT"
 cp "$B/helix-screen$S.mjs" "$B/helix-screen$S.wasm" "$OUT/"
+# The compiler leaves the source paths in it, the builder's home with them: x'ed
+# out, the same length (the code after it stays where it is)
+LC_ALL=C sed -i "s#$HOME/#$(printf %s "$HOME" | sed 's/[^/]/x/g')/#g" "$OUT/helix-screen$S.wasm" "$OUT/helix-screen$S.mjs"
 T=$(mktemp -d)
 python3 "$HELIX/wasm/pack_assets.py" "$HELIX" "$T"
 for e in bin json; do cp "$T/helix-assets.$e" "$OUT/helix-assets$S.$e"; done

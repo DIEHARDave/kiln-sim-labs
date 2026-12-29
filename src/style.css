@@ -167,6 +167,24 @@ body {
 .view-back[hidden] { display: none; }
 .view-plate { top: 56px; }
 .view-plate[hidden] { display: none; }
+.view-tools { top: 96px; }
+.hands {
+  position: absolute;
+  right: 16px;
+  top: 136px;
+  width: 300px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(22, 26, 32, 0.92);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.hands[hidden] { display: none; }
+.hands div { display: flex; flex-wrap: wrap; gap: 6px; }
+.hands p { margin: 10px 0; }
+.hands select { font: inherit; color: inherit; background: var(--bg-2, #1b2027); border: 1px solid var(--line); border-radius: 14px; padding: 3px 8px; }
+.hands small { display: block; margin-top: 8px; color: var(--warn); }
+.hands small:empty { display: none; }
 .view-plate.asked { border-color: var(--warn); box-shadow: 0 0 0 2px var(--warn); }
 .view-btn:hover {
   background: rgba(40, 46, 56, 0.9);

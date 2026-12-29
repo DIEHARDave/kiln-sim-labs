@@ -11,7 +11,7 @@
 
 import { WasmBoard } from './wasmboard.js';
 import { setupKlippyHost } from './klippyhost.js';
-import { KLIPPER_PRINTERS, type Filaments, type World } from './klipperprinters';
+import { KLIPPER_PRINTERS, type Filaments, type HandAction, type Hands, type Spool, type World } from './klipperprinters';
 import type { M1dPath } from './m1dfollow';
 import { DEVICES, type KlipperPrinter } from './device.ts';
 import { MoonShim } from './moonshim';
@@ -27,6 +27,8 @@ export type ToKlipper =
   | { kind: 'pause'; paused: boolean }
   // the build plate on the bed or taken off, by hand
   | { kind: 'plate'; on: boolean }
+  // hands on a toolhead (klipperprinters.ts HandAction)
+  | { kind: 'hand'; what: HandAction; tool: number; spool?: Spool }
   // the printer host klippy's work is charged as (null: none)
   | { kind: 'host'; host: string | null }
   // the plug pulled: the disk as it is, and nothing more runs
@@ -50,7 +52,7 @@ export type FromKlipper =
   // the printer, every 50 ms of wall time: the head (world X, Y, Z), the
   // main board's motor angles (rad), the printer's time, the toolhead
   // board's events, the tool held, its log; the AD5X's filaments
-  | { kind: 'world'; time: number; position: number[]; angles: number[]; events: number[][]; path: number[][]; tool: number; log: string[]; filaments?: Filaments; m1d?: M1dPath }
+  | { kind: 'world'; time: number; position: number[]; angles: number[]; events: number[][]; path: number[][]; tool: number; log: string[]; filaments?: Filaments; hands?: Hands; m1d?: M1dPath }
   // Moonraker's side of a HelixScreen client: 'o' open, 'm' a frame, 'c' closed
   | { kind: 'moon'; client: number; ev: 'o' | 'm' | 'c'; text?: string }
   // its answer
@@ -72,6 +74,7 @@ const post = (m: FromKlipper) => (self as unknown as Worker).postMessage(m);
 let host: { gcode(l: string): void; run(c: string): Promise<unknown>; api(m: unknown): void; setChargeHost(h: string | null): void } | null = null;
 const pending: string[] = [];
 let plate = true, setPlate: ((on: boolean) => void) | null = null;
+let hand: ((what: HandAction, tool: number, spool?: Spool) => void) | null = null;
 let recentMotion: ((seconds: number) => number[][]) | null = null;
 let speed = 1; // printer seconds per wall second, at most
 let paused = false; // the simulation held: klippy waits, so the boards do
@@ -224,13 +227,14 @@ async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
   recentMotion = (seconds) => w.recentMotion(seconds);
   setPlate = w.setPlate ?? null;
   setPlate?.(plate);
+  hand = w.hand ?? null;
   let posted = 0;
   const postWorld = () => {
     posted = performance.now();
     post({
       kind: 'world', time: mb.parkTime() / 1e9, position: w.position(), angles: w.angles(),
       events: w.events(), path: w.takePath(), tool: w.tool(), log: w.log.splice(0),
-      filaments: w.filaments?.(), m1d: w.m1d?.(),
+      filaments: w.filaments?.(), hands: w.hands?.(), m1d: w.m1d?.(),
     });
   };
   setInterval(() => { if (performance.now() - posted >= 40) postWorld(); }, 50);
@@ -303,6 +307,8 @@ self.onmessage = (e: MessageEvent<ToKlipper>) => {
   } else if (m.kind === 'plate') {
     plate = m.on;
     setPlate?.(plate);
+  } else if (m.kind === 'hand') {
+    hand?.(m.what, m.tool, m.spool);
   } else if (m.kind === 'host') {
     chargeHost = m.host;
     host?.setChargeHost(chargeHost);

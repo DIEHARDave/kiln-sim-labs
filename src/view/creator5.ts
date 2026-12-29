@@ -22,6 +22,8 @@
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
+import type { Hands } from '../emu/klipperprinters.ts';
+import { SPOOLS as FILAMENTS } from '../emu/c5filament.js';
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -70,6 +72,7 @@ const BELT = { h: 9, t: 1.5 };
 // is pulled past a beam pulley over the whole travel (260 mm)
 const CLAMP = { A: [18, 39], B: [-7, 14] };
 const DOCK_SENSOR_H = 55; // the dock's tool-present sensor (the owner); the tool's disc faces it
+const IN_HAND = 130; // a tool in somebody's hand: this far in front of its dock
 const DOCK_FAN_H = 35; // the nozzle fan's cutout in the dock, the intake on the tool's back
 // The cables (the owner's photos, 12-20): each tool has a bundle of two 5 mm
 // black cords and its PTFE tube, clipped together every 60-100 mm, straight
@@ -147,7 +150,7 @@ const C = {
   warn: 0xf2c230,
 };
 
-const SPOOLS = [0xd2702e, 0x5d7a55, 0x8f84d6, 0xc3c5c8];
+const SPOOLS = FILAMENTS.map((s) => s.color);
 
 // Merges static geometry per material into one mesh each
 export class Batch {
@@ -315,6 +318,9 @@ export class Creator5Model {
   partY = -D.drop;
 
   private docked: THREE.Group[] = [];
+  private tips: { nozzle: THREE.Object3D; dirt: THREE.Mesh }[] = [];
+  private spools: THREE.Group[] = []; // T0's first; the first child is the filament
+  private handled = ''; // the hands' state on show
   private dockTubes: THREE.Mesh[] = [];
   private chamberFans: THREE.Group[] = [];
   // the chamber light (Kiln's [led chamber_led]): its bar's glow and the
@@ -1681,6 +1687,13 @@ export class Creator5Model {
       parked.tool.position.set(dx, this.nozzleY - D.drop, -dy);
       this.root.add(parked.tool);
       this.docked.push(parked.tool);
+      // plastic on the tip, when there is some (setHands)
+      const dirt = new THREE.Mesh(new THREE.SphereGeometry(3, 10, 8), mat(0xe08a2e, { roughness: 0.5 }));
+      dirt.scale.set(1.1, 0.7, 0.9);
+      dirt.position.set(1.2, 1.5, 0.8);
+      dirt.visible = false;
+      parked.tool.add(dirt);
+      this.tips.push({ nozzle: parked.tool.children[parked.tool.children.length - 2], dirt });
       const cords = new THREE.Mesh(new THREE.BufferGeometry(), this.tubeM);
       const ptfe = new THREE.Mesh(new THREE.BufferGeometry(), this.ptfeM);
       this.bundle(dx, dy, i, cords, ptfe);
@@ -1691,6 +1704,32 @@ export class Creator5Model {
     this.activePtfe = new THREE.Mesh(new THREE.BufferGeometry(), this.ptfeM);
     this.headCable = new THREE.Mesh(new THREE.BufferGeometry(), this.tubeM);
     this.root.add(this.activeTube, this.activePtfe, this.headCable);
+  }
+
+  /** The toolheads in their docks (or in somebody's hand), T0 first */
+  toolheads(): THREE.Object3D[] {
+    return this.docked;
+  }
+
+  /** What hands did to them (src/view/hands.ts): in a hand a tool is drawn in front of its dock */
+  setHands(h: Hands): void {
+    const spools = h.filaments.map((f) => (f.strand ? f.spool?.color ?? null : null));
+    const key = JSON.stringify([h.inHand, h.nozzleOut, h.dirty, spools]);
+    if (key === this.handled) return;
+    this.handled = key;
+    this.spools.forEach((s, i) => {
+      s.visible = spools[i] !== null;
+      if (spools[i] !== null) ((s.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).color.setHex(spools[i]);
+    });
+    this.docked.forEach((t, i) => {
+      const x = DOCKS[i][0] - (h.inHand.includes(i) ? IN_HAND : 0);
+      if (t.position.x !== x) {
+        t.position.x = x;
+        this.bundle(x, DOCKS[i][1], i, this.dockTubes[2 * i], this.dockTubes[2 * i + 1]);
+      }
+      this.tips[i].nozzle.visible = !h.nozzleOut.includes(i);
+      this.tips[i].dirt.visible = !!h.dirty[i] && !h.nozzleOut.includes(i);
+    });
   }
 
   // The four spool mounts on the right side: Y and height of each badge
@@ -1776,8 +1815,15 @@ export class Creator5Model {
       b.place(rot(new THREE.CylinderGeometry(24, 24, 3, 24)), holder, side + 127, h + 11, -y); // flange
       const fil = mat(SPOOLS[k], { roughness: 0.7, metalness: 0 });
       const cx = side + 66, cy = h + 11 - 27; // its bore (about 55 mm) rests on the arm
-      for (const dx of [-32, 32]) b.place(rot(new THREE.CylinderGeometry(98, 98, 4, 36)), flange, cx + dx, cy, -y);
-      b.place(rot(new THREE.CylinderGeometry(86, 86, 60, 36)), fil, cx, cy, -y);
+      // the spool on its own: it comes off for a filament change (setHands)
+      const spool = new THREE.Group();
+      for (const [dx, r, l, m] of [[0, 86, 60, fil], [-32, 98, 4, flange], [32, 98, 4, flange]] as const) {
+        const part = new THREE.Mesh(rot(new THREE.CylinderGeometry(r, r, l, 36)), m);
+        part.position.set(cx + dx, cy, -y);
+        spool.add(part);
+      }
+      this.root.add(spool);
+      this.spools.push(spool);
     });
     b.into(this.root);
   }

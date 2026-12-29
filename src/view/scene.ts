@@ -11,6 +11,7 @@
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
+import type { Hands } from '../emu/klipperprinters.ts';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { Deposit, SimPrinter } from '../sim/printer';
@@ -227,6 +228,13 @@ export class PrinterScene {
   setPlate(on: boolean): void {
     this.plate = on;
     if (this.model instanceof U1Model || this.model instanceof Creator5Model) this.model.setPlate(on);
+  }
+  /** The Creator 5's toolheads, and what hands did to them (hands.ts) */
+  toolheads(): THREE.Object3D[] {
+    return this.model instanceof Creator5Model ? this.model.toolheads() : [];
+  }
+  setHands(h: Hands): void {
+    if (this.model instanceof Creator5Model) this.model.setHands(h);
   }
   /** The top cover's fans (rpm) */
   setFans(rpm: number[]): void {
@@ -460,7 +468,7 @@ export class PrinterScene {
     const layer = Math.round(d.from[2] / LINE_H);
     // a line of a printer that knows which filament (a slot's or a tool's): in that one's color
     const tc = d.tool !== undefined ? this.model?.toolColors?.[d.tool] : undefined;
-    this.color.setHex(tc ?? this.filamentColor).multiplyScalar(layer % 2 ? 0.86 : 1);
+    this.color.setHex(d.color ?? tc ?? this.filamentColor).multiplyScalar(layer % 2 ? 0.86 : 1);
     this.lines.setColorAt(this.count, this.color);
     this.count++;
   }

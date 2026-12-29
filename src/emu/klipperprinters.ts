@@ -60,6 +60,17 @@ export interface World {
   keep?(): unknown;
   /** the build plate on or off the bed (the Creator 5's bowl is under it) */
   setPlate?(on: boolean): void;
+  /** somebody's hands on a toolhead (the Creator 5's docks: world.js hand()) */
+  hand?(what: HandAction, tool: number, spool?: Spool): void;
+  hands?(): Hands;
+}
+/** What a hand does with a toolhead */
+export type HandAction = 'take' | 'back' | 'wipe' | 'out' | 'in' | 'cut' | 'pull' | 'feed';
+export interface Spool { color: number; type: string }
+export interface Hands {
+  inHand: number[]; nozzleOut: number[]; dirty: number[]; temps: number[]; note: string;
+  /** each toolhead's filament (c5filament.js state()) */
+  filaments: { strand: boolean; cut: boolean; spool: Spool | null; melt: number; type: string; old: number }[];
 }
 
 export interface KlipperPrinterSetup {
@@ -95,13 +106,14 @@ const creator5pro: KlipperPrinterSetup = {
   async world([main, eboard, heater, level], plantModel) {
     const [{ C5World }, { C5Thermal }] = await Promise.all([import('./world.js'), import('./thermal.js')]);
     main.setPlantModel(plantModel);
-    const w = new C5World({ main, eboard, heater, level, thermal: new C5Thermal({ heater, main }), probe: true, forward: true, path: true });
+    const w = new C5World({ main, eboard, heater, level, thermal: new C5Thermal({ heater, main }), probe: true, forward: true, path: true, wear: true });
     return {
       world: {
         update: () => w.update(), position: () => w.position(), takePath: () => w.takePath(),
         recentMotion: (s) => w.recentMotion(s), log: w.log,
         angles: () => main.motorAngles(), events: () => w.takeEboardEvents(), tool: () => w.heldTool(),
         setPlate: (on) => w.setPlate(on),
+        hand: (what, tool, spool) => { w.hand(what, tool, spool); }, hands: () => w.hands(),
       },
     };
   },
