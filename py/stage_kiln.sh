@@ -57,7 +57,7 @@ cp "$KL/common/kiln.cfg" "$KL/common/kiln-macros.cfg" "$T/usr/share/kiln/klipper
 mkdir -p "$T/etc/kiln"
 python3 "$KILN/buildroot/board/common/kiln_device.py" json "$KILN/buildroot/board/creator5/device.toml" \
     > "$T/etc/kiln/device.json"
-cp "$KL/common/kiln-macros.cfg" "$KL/common/kiln-print.cfg" "$KL/common/kiln-tools.cfg" "$T/usr/share/ad5x/config/"
+cp "$KL"/common/kiln-*.cfg "$T/usr/share/ad5x/config/"
 # the plugin list this release offers and the key its updates are signed with
 # (ad5x_plugins.py: Settings > Plugins)
 cp "$KL/plugin-catalog.json" "$KL/catalog-key.json" "$T/usr/share/ad5x/"

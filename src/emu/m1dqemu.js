@@ -16,7 +16,8 @@ import { KilnBoard, LOCKSTEP } from './kilnboard.js';
 import { M1dWorld } from './m1dworld.js';
 
 const WIRE = 5, WIRE_CAN = 0, WIRE_USB = 1;
-const EV_RESET = 4, EV_POSITION = 20, IV_EDDY = 1;
+const EV_RESET = 4, EV_POSITION = 20, EV_HEAT = 22, IV_EDDY = 1, IV_FAULT = 3;
+const FAULTS = { dead: 1, stuck: 2, open: 4, loose: 8 };
 
 // Each board's machine is kiln-m1d-<name>. `shift`: 2^shift ns an
 // instruction, about what a 168 MHz M4 and a 72 MHz M3 take. `motors`: as
@@ -51,6 +52,8 @@ export class M1dBoard {
     this.name = name;
     this.board = board;
     this.resets = 0;
+    /** what each heater has really reached, C (as its machine numbers them) */
+    this.heat = [];
     this.moved = (_motor, _mm) => {};
   }
   parkTime() { return this.board.parkTime(); }
@@ -63,6 +66,12 @@ export class M1dBoard {
   setInput(port, pin, on) { return this.board.setInput(port, pin, on); }
   setCoil(hz) { return this.board.setValue(IV_EDDY, 0, fromFloat(hz)); }
   power(on) { return this.board.power(on); }
+  /**
+   * What is wrong with a heater: 'dead' (no current), 'stuck' (always on);
+   * with its thermistor: 'open' (its wire is broken), 'loose' (it reads the
+   * air). No names: mended
+   */
+  heaterFault(index, ...names) { return this.board.setValue(IV_FAULT, index, names.reduce((v, n) => v | FAULTS[n], 0)); }
   // (the board's own)
   setAnalog() {}
   setTacho() {}
@@ -72,6 +81,7 @@ export class M1dBoard {
   readEvents() {
     for (const [, type, , index, value] of this.board.readEvents()) {
       if (type === EV_POSITION) this.moved(M1D_QEMU[this.name].motors[index], toFloat(value));
+      else if (type === EV_HEAT) this.heat[index] = toFloat(value);
       else if (type === EV_RESET) this.resets++;
     }
     return [];

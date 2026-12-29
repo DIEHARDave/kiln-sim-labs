@@ -168,7 +168,7 @@ const LIFT_WORK = -2.6; // T0's lift with its nozzle down to work
 // gcode offsets: X and Y where the head has to go, Z how much lower to
 // touch)
 const SENSOR_AT = [295, 308.7], SENSOR_R = 4, SENSOR_H = 0.45;
-const NOZZLE_OFF = [[0, 0, 0], [-0.891, 0.224, -0.064], [-0.840, 0.448, -0.124], [-0.827, 0.240, -0.085],
+export const NOZZLE_OFF = [[0, 0, 0], [-0.891, 0.224, -0.064], [-0.840, 0.448, -0.124], [-0.827, 0.240, -0.085],
   [-0.815, 0.360, -0.058], [-0.845, 0.258, -0.042], [-0.778, 0.130, -0.096]];
 
 // The trail of where the motors were, for the page's 3D view

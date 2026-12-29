@@ -7,7 +7,7 @@
 // Copyright (C) 2026  Hunter Laux
 
 import { startPrinter } from './c5printer.mjs';
-import { BOWL, TOOL_DROP, TOOL_XY } from '../../src/emu/c5sense.js';
+import { BOWL, TOOL_DROP } from '../../src/emu/c5sense.js';
 
 const PARTS = ['bowl', 'dirty', 'carriage', 'guided', 'moved', 'shaper', 'belts', 'ripple'];
 const what = process.argv.slice(2);
@@ -50,15 +50,7 @@ if (wants('bowl')) {
   await g('G28');
   const r = await g('TOOL_ALIGN_MEASURE TARGET=PROBE');
   check(!errors(r).length, `the pin on the bowl: ${r.at(-2)}`);
-  const z = await heights(g);
-  check(z.every((v, n) => near(v, TOOL_DROP[n], 0.05)), `the nozzle heights ${z.join(', ')} (${TOOL_DROP.join(', ')})`);
-  for (let n = 0; n < 4; n++) { await g(`SELECT_TOOL T=${n}`); const e = errors(await g(`TOOL_ALIGN_MEASURE TARGET=T${n}`)); if (e.length) console.log(`     T${n}: ${e.join(' ')}`); }
-  await g('UNSELECT_TOOL');
-  const off = (await g('TOOL_ALIGN_RESULTS')).join('\n');
-  for (let n = 1; n < 4; n++) {
-    const m = off.match(new RegExp(`T${n} offset from T0: X ([-+.\\d]+) Y ([-+.\\d]+)`));
-    check(m && near(+m[1], TOOL_XY[n][0], 0.03) && near(+m[2], TOOL_XY[n][1], 0.03), `T${n}'s X/Y ${m?.[1]}, ${m?.[2]} (${TOOL_XY[n].join(', ')})`);
-  }
+  // (what the bowl then says of the nozzles: heads.mjs, xy-alignment and nozzle-height)
 }
 if (wants('dirty')) {
   const { p, g } = await printer({ dirty: [0, 0.3, 0, 0] });
