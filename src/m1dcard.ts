@@ -1,14 +1,14 @@
 // The M1D's Peripherals card: the filament in its seven lanes, the six
 // nozzles in their docks and the boards it can do without, put in or taken
-// out by hand (kiln_m1d.py's POST /peripherals). The world on the server keeps them; the card shows
-// what it says.
+// out by hand. The world (m1dworld.js, set()) keeps them; the card shows what
+// it says.
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
 import type { Card } from './cards';
 import type { M1dPath } from './emu/m1dfollow';
 
-type Post = (change: Record<string, unknown>) => Promise<unknown>;
+type Post = (change: Record<string, unknown>) => void;
 
 export function m1dCard(card: Card, post: Post): (s: M1dPath['state']) => void {
   card.body.classList.add('periph');
@@ -29,7 +29,7 @@ export function m1dCard(card: Card, post: Post): (s: M1dPath['state']) => void {
       b.type = 'button';
       b.textContent = name(n);
       b.disabled = true;
-      b.addEventListener('click', () => void post(change(n, !b.classList.contains('on'))));
+      b.addEventListener('click', () => post(change(n, !b.classList.contains('on'))));
       buttons.push({ b, on: (s) => on(n, s) });
       seg.appendChild(b);
     }

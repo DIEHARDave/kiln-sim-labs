@@ -47,11 +47,6 @@ export interface StoreClient {
   klippyReady(): void;
 }
 
-export const ROOTS: Record<string, string> = {
-  gcodes: '/home/klipper/printer_data/gcodes',
-  config: '/home/klipper/printer_data/config',
-  logs: '/home/klipper/printer_data/logs',
-};
 const TEMP_STORE = 1200; // samples, one a second (Moonraker's)
 const TEMP_KINDS = /^(extruder\d*|heater_bed|heater_generic .+|temperature_sensor .+|temperature_fan .+)$/;
 const TAG = 'store';
@@ -82,6 +77,10 @@ export class MoonStore {
   readonly webcams = new Map<string, Json>();
   device: SimDevice;
   spoolman: Spoolman;
+  /** Moonraker's file roots, on the printer's disk */
+  get roots(): Record<string, string> {
+    return Object.fromEntries(['gcodes', 'config', 'logs'].map((r) => [r, `${this.device.data}/${r}`]));
+  }
   private filamentSeen = 0;
   webui = 'fluidd';
   /** Kiln OS's update (machine.update.*): a newer version on offer until upgraded */
@@ -320,7 +319,7 @@ export class MoonStore {
   metadataFor(filename: string): Json | null {
     const fs = this.host.fs;
     if (!fs) return null;
-    const abs = `${ROOTS.gcodes}/${filename.replace(/^\/+/, '')}`;
+    const abs = `${this.roots.gcodes}/${filename.replace(/^\/+/, '')}`;
     let st;
     try { st = fs.stat(abs); } catch { return null; }
     const mtime = (st.mtime instanceof Date ? st.mtime.getTime() : Number(st.mtime)) / 1000;
@@ -352,8 +351,8 @@ export class MoonStore {
       let bytes: Uint8Array;
       try { bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); } catch { continue; }
       const rel = `.thumbs/${stem}-${m[1]}x${m[2]}.png`;
-      const absDir = `${ROOTS.gcodes}/${dir}.thumbs`;
-      try { fs.mkdirTree(absDir); fs.writeFile(`${ROOTS.gcodes}/${dir}${rel}`, bytes); } catch { continue; }
+      const absDir = `${this.roots.gcodes}/${dir}.thumbs`;
+      try { fs.mkdirTree(absDir); fs.writeFile(`${this.roots.gcodes}/${dir}${rel}`, bytes); } catch { continue; }
       out.push({ width: Number(m[1]), height: Number(m[2]), size: bytes.length, relative_path: rel });
     }
     return out;
@@ -375,7 +374,7 @@ export class MoonStore {
         else used += st.size;
       }
     };
-    for (const r of Object.values(ROOTS)) walk(r);
+    for (const r of Object.values(this.roots)) walk(r);
     const total = 7.3e9, base = 1.9e9;
     return { total, used: base + used, free: total - base - used };
   }

@@ -1,0 +1,47 @@
+The browser port on upstream 1.2.0-beta.5: the two places it changed under
+patches 0001 and 0004 (the network test, the screen's wake count)
+
+--- a/src/network/network_tester.cpp
++++ b/src/network/network_tester.cpp
+@@ -111,6 +111,21 @@
+ void NetworkTester::run_test() {
+     spdlog::debug("[NetworkTester] Worker thread started");
+ 
++#ifdef __EMSCRIPTEN__
++    // kiln-sim (the browser): no ping; the sim's network's gateway answers
++    // after a moment, the internet does when the browser is online
++    Probes probes{[] { return std::string("10.42.0.1"); },
++                  [](const std::string& host, int) {
++                      std::this_thread::sleep_for(std::chrono::milliseconds(host == "10.42.0.1" ? 350 : 600));
++                      const bool ok = host == "10.42.0.1" || MAIN_THREAD_EM_ASM_INT({ return navigator.onLine ? 1 : 0; }) != 0;
++                      return ok ? PingReply::ANSWERED : PingReply::NO_ANSWER;
++                  },
++                  [](const std::string&, uint16_t) -> std::optional<helix::ConnectFailureKind> {
++                      if (MAIN_THREAD_EM_ASM_INT({ return navigator.onLine ? 1 : 0; }))
++                          return std::nullopt;
++                      return helix::ConnectFailureKind::Unknown;
++                  }};
++#else
+     Probes probes{
+         [this] { return get_default_gateway(); },
+         [this](const std::string& host, int timeout) { return ping_host(host, timeout); },
+@@ -126,6 +141,7 @@
+             ::close(connected.fd);
+             return std::nullopt;
+         }};
++#endif
+     result_ = run_sequence(
+         probes,
+         [this](TestState state, const TestResult& result) {
+--- a/src/application/display_sleep_controller.cpp
++++ b/src/application/display_sleep_controller.cpp
+@@ -168,6 +168,9 @@
+ static int host_wake_seq() {
+ #ifdef __ANDROID__
+     return android_get_wake_seq();
++#elif defined(HELIX_PLATFORM_WASM)
++    // The browser build: no OS lock screen takes the screen away
++    return 0;
+ #else
+     // Locking the screen backgrounds an iOS app and unlocking brings it back.
+     return Application::foreground_seq();

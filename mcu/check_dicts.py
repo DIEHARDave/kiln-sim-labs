@@ -16,6 +16,11 @@ EXPECTED_CONFIG = {
     # generic default either way
 }
 
+# What a real board has that klippy doesn't use here, by a word of its
+# declaration: the M1D's SD card port (its boards have none), and what
+# its CAN bridge and I2C ports report when their hardware fails
+NOT_SIMULATED = ("sdio", "usb_canbus_state", "ldc1612_i2c_report")
+
 
 def load(path):
     return json.load(open(path))
@@ -24,6 +29,8 @@ def load(path):
 def diff_sets(label, real, sim):
     bad = []
     for x in sorted(real - sim):
+        if any(w in x for w in NOT_SIMULATED):
+            continue
         bad.append("  %s missing: %s" % (label, x))
     for x in sorted(sim - real):
         bad.append("  %s extra:   %s" % (label, x))
@@ -38,6 +45,8 @@ def check(real, sim):
     for name in sorted(set(re_) | set(se)):
         if name == "static_string_id":
             continue  # the shutdown messages' ids: compared as a set below
+        if name not in se and any(w in name for w in NOT_SIMULATED):
+            continue
         if re_.get(name) != se.get(name):
             bad.append("  enumeration %s: real %s, sim %s"
                        % (name, re_.get(name), se.get(name)))
@@ -49,6 +58,8 @@ def check(real, sim):
               for m in sorted(ss - rs)]
     for key in sorted(set(real["config"]) | set(sim["config"])):
         rv, sv = real["config"].get(key), sim["config"].get(key)
+        if sv is None and any(w in key for w in NOT_SIMULATED):
+            continue
         if rv != sv and key not in EXPECTED_CONFIG:
             bad.append("  constant %s: real %r, sim %r" % (key, rv, sv))
     return bad, notes

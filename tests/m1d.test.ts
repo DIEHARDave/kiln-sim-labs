@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { EmulatedM1d, type M1dPath, type M1dSample } from '../src/emu/m1dfollow';
+import { calibrationCube, forPrinter } from '../src/sim/samples';
 import { SOVOL_M1D } from '../src/sim/profiles';
 import { M1dModel, M1D_DOCKS } from '../src/view/m1d';
 
 const state = (head: number | null): M1dPath['state'] => ({
   head, docked: [1, 2, 3, 4, 5, 6].map((n) => n !== head), lanes: [31, null, 31, 31, 31, 31], spool0: true });
 const at = (t: number, x: number, x1: number, y: number, e0 = 0, e1 = 0): M1dSample => [t, x, x1, y, 0.2, -2.6, e0, e1];
-const follow = () => new EmulatedM1d(SOVOL_M1D, '/');
+const follow = () => new EmulatedM1d(SOVOL_M1D);
 
 describe('Sovol M1D on the page', () => {
+  it('starts and ends the sample prints with Sovol\'s macros', () => {
+    const cube = calibrationCube(170, 150, 10, 3), own = forPrinter('m1d', cube);
+    expect(own).toMatch(/^M190 S60\nSTART_PRINT\nM109 S215 T0\nT0$/m);
+    expect(own).toMatch(/^END_PRINT$/m);
+    expect(own).not.toMatch(/PRINT_START|PRINT_END/);
+    expect(forPrinter('ad5x', cube)).toBe(cube);
+  });
+
   it('lays each head\'s lines with its own tool', () => {
     const d = follow();
     d.take({ n: 1, time: 10, path: [at(1, 100, 300, 100)], state: state(3) });

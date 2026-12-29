@@ -100,6 +100,17 @@ except ImportError:
 sys.modules['serial'] = types.SimpleNamespace(
     Serial=Serial, SerialException=SerialException)
 
+# No programs run in the browser (git for INSTALL_PLUGIN, flashing tools):
+# Kiln reports the OSError it gets, here one that says why
+import subprocess
+def _no_processes(*args, **kwargs):
+    raise OSError(38, "the simulator runs no programs and has no network"
+                      " (on a printer this works)")
+subprocess.Popen = _no_processes
+subprocess.run = _no_processes
+subprocess.check_output = _no_processes
+subprocess.call = _no_processes
+
 # a bundle's own setup before klippy loads (the U1's: py/u1/pyodide/kiln_bundle.py)
 try:
     import kiln_bundle
@@ -122,17 +133,6 @@ if aio_executor is not None:
         def join(self):
             pass
     aio_executor.Executor = InlineExecutor
-
-# No programs run in the browser (git for INSTALL_PLUGIN, flashing tools):
-# Kiln reports the OSError it gets, here one that says why
-import subprocess
-def _no_processes(*args, **kwargs):
-    raise OSError(38, "the simulator runs no programs and has no network"
-                      " (on a printer this works)")
-subprocess.Popen = _no_processes
-subprocess.run = _no_processes
-subprocess.check_output = _no_processes
-subprocess.call = _no_processes
 
 
 ######################################################################
@@ -296,8 +296,9 @@ class LockstepReactor(reactor.PollReactor):
             return
         if self._spin_n != 20000:
             return
-        due = ["%s @%.6f" % (getattr(t.underlying_callback, '__qualname__',
-                                     t.underlying_callback), t.waketime)
+        # (an older reactor has only the callback itself)
+        name = lambda t: getattr(t, 'underlying_callback', t.callback)
+        due = ["%s @%.6f" % (getattr(name(t), '__qualname__', name(t)), t.waketime)
                for t in self._timers if t.waketime <= now]
         msg = ("lockstep: klippy busy at %.6f without pausing: fds %s,"
                " due timers %s, next_timer %.6f"
@@ -406,7 +407,9 @@ def kiln_pump(self):
             # printer's do. Off by milliseconds, a wave measured on one
             # board against a motor on another came out turned
             # differently every time
-            t = js.kilnHost.boardTime(self.serial_dev.port)
+            # (a CAN bus has no port of its own: its boards share one)
+            port = getattr(self.serial_dev, 'port', None)
+            t = js.kilnHost.boardTime(port) if port else None
             if t is not None:
                 params['#sent_time'] = params['#receive_time'] = t
         hdl = (params['#name'], params.get('oid'))

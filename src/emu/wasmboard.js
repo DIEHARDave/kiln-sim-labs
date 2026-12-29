@@ -21,9 +21,11 @@ export class WasmBoard {
    * @param {WebAssembly.Module} [o.module]  <board>.wasm compiled (else the factory fetches it)
    * @param {string} [o.name]
    * @param {(s: string) => void} [o.log]
+   * @param {string} [o.uuid]  a CAN board's id (its canbus_uuid)
    */
-  static async create({ factory, dict, module, name = 'mcu', log = () => {} }) {
+  static async create({ factory, dict, module, name = 'mcu', log = () => {}, uuid }) {
     const b = new WasmBoard(factory, dict, module, name, log);
+    b.uuid = uuid;
     await b._boot();
     return b;
   }
@@ -44,6 +46,8 @@ export class WasmBoard {
     this.tx = [];
     this.lost = 0;
     this.memo = new Map(); // inputs set, for after a reset
+    this.chips = new Map(); // and its chips
+    this.resets = 0;     // so far
     this.driven = new Map(); // outputs not at 0: pin -> its event's type
     this.owed = []; // events from before a reset, and the outputs it let go
   }
@@ -73,7 +77,12 @@ export class WasmBoard {
       if (v.analog) M._wasm_set_adc(pin, v.value);
       else M._wasm_set_input(pin, v.value);
     }
+    for (const set of this.chips.values()) set(M);
     if (this.plantModel) M._wasm_plant_model?.(1);
+    if (this.uuid) {
+      for (let i = 0; i < 6; i++) M.HEAPU8[this.buf + i] = parseInt(this.uuid.slice(2 * i, 2 * i + 2), 16);
+      M._wasm_set_uuid(this.buf);
+    }
     M._wasm_main(); // runs to its first park
   }
 
@@ -101,6 +110,7 @@ export class WasmBoard {
     for (const [p, type] of this.driven) this.owed.push([at / 1e9, type, p >> 4, p & 15, 0]);
     this.driven.clear();
     this.log(`${this.name}: reset`);
+    this.resets++;
     this.resetting = (async () => {
       this.offsetNs = at;
       this.tx = [];
@@ -198,6 +208,26 @@ export class WasmBoard {
   /** The toolhead's probe oscillator (Hz), on its frequency counter */
   setFrequency(hz) {
     this.M._wasm_set_freq?.(hz);
+  }
+
+  _chip(key, set) {
+    this.chips.set(key, set);
+    set(this.M);
+  }
+
+  /** The frequency an LDC1612's coil swings at (Hz): the board has the chip (sim_ldc1612.c) */
+  setCoil(hz) {
+    this._chip('coil', (M) => M._wasm_set_freq(hz));
+  }
+
+  /** The board has a LIS2DW on SPI by hand (sim_lis2dw_sw.c) */
+  addAccelerometer() {
+    this._chip('lis2dw', (M) => M._wasm_lis2dw(1));
+  }
+
+  /** An input that swings by itself (a fan's tachometer), Hz */
+  setTacho(port, pin, hz) {
+    this._chip(`tacho${port * 16 + pin}`, (M) => M._wasm_set_tacho(port * 16 + pin, hz));
   }
 
   /** The acceleration an ADXL345 board's chip feels (LSB at full resolution, sim_adxl345.c) */

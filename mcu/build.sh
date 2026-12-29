@@ -13,7 +13,8 @@
 #
 # usage: [KILN=<Kiln OS checkout>] mcu/build.sh [board...]
 #   boards: main eboard heater level (the Creator 5's) adxl (default: these),
-#   ad5x-main ad5x-eboard ad5x-ifs (the AD5X's). adxl: the FLSun V400's
+#   ad5x-main ad5x-eboard ad5x-ifs (the AD5X's), m1d-bridge m1d-f407
+#   m1d-f103 (the Sovol M1D's: py/m1d/stage_m1d.sh). adxl: the FLSun V400's
 #   accelerometer, a USB board (STM32F103) that is only an ADXL345: Kiln
 #   has no build of it, so its config and the dictionary of a native build
 #   of that config on the same Klipper tree are here (mcu/configs/). KILN defaults to
@@ -30,21 +31,39 @@ KILN=${KILN:-$HOME/workspace/kiln-c5-dl}
 KLIPPER=$KILN/firmware/builds/klipper-mainline
 MOTOR=$KILN/klipper/creator5/motor
 SIMPLEFOC=${SIMPLEFOC:-$KILN/firmware/builds/simplefoc}
-# The real boards' dictionaries from the same Klipper revision as the tree
-DICTS=$KILN/firmware/builds/creator5/$(git -C "$KLIPPER" describe --tags --always)
-[ -d "$DICTS" ] || { echo "no real build for $(basename "$DICTS") in $(dirname "$DICTS")" >&2; exit 1; }
-DEST=$HERE/../src/mcu/wasm
+DICTS=
+DEST=${DEST:-$HERE/../src/mcu/wasm}
 BOARDS=("$@")
 [ ${#BOARDS[@]} -gt 0 ] || BOARDS=(main eboard heater level adxl)
+# The Sovol M1D's boards come from its owner's backup, so they are never in
+# this repository: M1D is the folder py/m1d/stage_m1d.sh made of it, with
+# its Klipper tree and the real builds' config and dictionary (fw/). Seven
+# boards, three
+# builds: the CAN bridge, the other STM32F407 and the five STM32F103s
+case " ${BOARDS[*]} " in
+    *" m1d-"*)
+        for b in "${BOARDS[@]}"; do
+            [[ $b = m1d-* ]] || { echo "the M1D's boards are built by themselves" >&2; exit 1; }
+        done
+        KLIPPER=${M1D:?the folder py/m1d/stage_m1d.sh made}/klipper ;;
+    *) # The real boards' dictionaries from the same Klipper revision as the tree
+        DICTS=$KILN/firmware/builds/creator5/$(git -C "$KLIPPER" describe --tags --always)
+        [ -d "$DICTS" ] || { echo "no real build for $(basename "$DICTS") in $(dirname "$DICTS")" >&2; exit 1; } ;;
+esac
 declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard [level]=creator5-levelboard [adxl]=flsunv400-adxl
-    [ad5x-main]=ad5x-mainboard [ad5x-eboard]=ad5x-eboard [ad5x-ifs]=ad5x-ifs)
+    [ad5x-main]=ad5x-mainboard [ad5x-eboard]=ad5x-eboard [ad5x-ifs]=ad5x-ifs
+    [m1d-bridge]=m1d-bridge [m1d-f407]=m1d-f407 [m1d-f103]=m1d-f103)
 declare -A DICT=([main]=mainboard-stageb [eboard]=eboard [heater]=heaterboard [level]=levelboard [adxl]=flsunv400-adxl)
 # The AD5X's dictionaries: the ones Kiln keeps of what the printers run
 AD5X_DICTS=$KILN/klipper/mcu-dicts
-declare -A DICT_FILE=([ad5x-main]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/mainboard.dict
-    [ad5x-eboard]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/eboard.dict
-    [ad5x-ifs]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED_IFS")/ifs.dict
-    [adxl]=$HERE/configs/flsunv400-adxl.dict)
+declare -A DICT_FILE=([adxl]=$HERE/configs/flsunv400-adxl.dict
+    [m1d-bridge]=${M1D:-}/fw/bridge.dict
+    [m1d-f407]=${M1D:-}/fw/f407.dict [m1d-f103]=${M1D:-}/fw/f103.dict)
+if [ -d "$AD5X_DICTS" ]; then
+    DICT_FILE[ad5x-main]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/mainboard.dict
+    DICT_FILE[ad5x-eboard]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED")/eboard.dict
+    DICT_FILE[ad5x-ifs]=$AD5X_DICTS/$(cat "$AD5X_DICTS/FLASHED_IFS")/ifs.dict
+fi
 mkdir -p "$DEST"
 
 # One board's WebAssembly module from its native build's sources: board,
@@ -110,6 +129,10 @@ link_variant() {
     grep -q '^CONFIG_SIM_C5_MOTORS=y' "$W/.config" && exports+=,_wasm_motor_position,_wasm_motor_on,_wasm_motor_angle,_wasm_plant_model,_wasm_shake_ripple,_wasm_shake_axis,_wasm_shake_read
     grep -q '^CONFIG_SIM_FREQCOUNT=y' "$W/.config" && exports+=,_wasm_set_freq
     grep -q '^CONFIG_SIM_ADXL345=y' "$W/.config" && exports+=,_wasm_set_accel
+    grep -q '^CONFIG_SIM_CAN=y' "$W/.config" && exports+=,_wasm_set_uuid
+    grep -q '^CONFIG_SIM_LDC1612=y' "$W/.config" && exports+=,_wasm_set_freq
+    grep -q '^CONFIG_SIM_LIS2DW_SW=y' "$W/.config" && exports+=,_wasm_lis2dw
+    grep -q '^CONFIG_SIM_TACHO=y' "$W/.config" && exports+=,_wasm_set_tacho
     grep -q '^CONFIG_SIM_LIS2DW=y' "$W/.config" && exports+=,_wasm_lis_on,_wasm_lis_push
     # Asyncify: only the scheduler's path to irq_wait (the one place a board
     # waits for the host) and command_reset unwind; the timer code (the
@@ -132,6 +155,7 @@ build_board() {
     if [ -f "$HERE/configs/${KCONF[$b]}.config" ]; then
         kconf=$HERE/configs/${KCONF[$b]}.config
     fi
+    [[ $b = m1d-* ]] && kconf=$M1D/fw/${b#m1d-}.config
     rm -rf "${W:?}"
     mkdir -p "$W/tree"
     (cd "$KLIPPER" && git ls-files) | while read -r f; do
@@ -145,6 +169,7 @@ build_board() {
     cp "$HERE"/board/*.c "$HERE"/board/*.h "$HERE/board/Kconfig" "$HERE/board/Makefile" "$W/tree/src/simulator/"
     rm "$W/tree/src/simulator/tmcuart.c"
     python3 "$HERE/gen_board.py" "$dict" > "$W/tree/src/simulator/board_dict.c"
+    if [[ $b != m1d-* ]]; then # (Kiln's step glue, not in others' Klipper)
     mkdir -p "$W/tree/src/stepglue"
     # the demo maps these calls of the glue (sim_demo.c): they must be there
     local fn
@@ -156,6 +181,7 @@ build_board() {
              stepglue/stepglue_foc.h stagec/stagec.h stagec/stagec_foc.h; do
         ln -s "$MOTOR/$f" "$W/tree/src/stepglue/$(basename "$f")"
     done
+    fi
     # The board's Kconfig: the simulator target with the real board's
     # settings and features
     {
@@ -179,6 +205,12 @@ build_board() {
         python3 -c "import json,sys; v=json.load(open(sys.argv[1]))['config'].get('PWM_MAX'); v and print('CONFIG_SIM_PWM_MAX=%d' % v)" "$dict"
         # the accelerometer board: the chip on its SPI bus (sim_adxl345.c)
         [ "$b" = adxl ] && echo "CONFIG_SIM_ADXL345=y"
+        # the M1D's boards: a CAN port, and their TMC2209s at address 3
+        [[ $b = m1d-* ]] && printf 'CONFIG_SIM_CAN=y\nCONFIG_SIM_TMC_ADDR=3\n'
+        # its STM32F103s: the toolheads' chips and the fans' tachometers
+        # (the world says which board has them: src/emu/m1dworld.js)
+        [ "$b" = m1d-f103 ] && printf 'CONFIG_SIM_%s=y\n' LDC1612 LIS2DW_SW TACHO
+        true
         # the Creator 5's toolhead: its accelerometer (sim_lis2dw.c)
         [ "$b" = eboard ] && echo "CONFIG_SIM_LIS2DW=y"
     } > "$W/.config"
@@ -193,6 +225,7 @@ build_board() {
     local extra=""
     grep -q '^CONFIG_SIM_C5_MOTORS=y' "$W/.config" && \
         extra="-I$W/tree/src/stepglue -DSTEPGLUE_VPIN_BASE=192 -DSTEPGLUE_STAGEC=1"
+    grep -q '^CONFIG_SIM_CAN=y' "$W/.config" && extra+=" -I$W/tree/lib/fast-hash"
     local CFLAGS="-std=gnu11 -O2 -Wall -Wno-unused-function -ffunction-sections -fdata-sections
  -fno-delete-null-pointer-checks -Wno-unknown-attributes -I$W/native/ -I$W/tree/src -I$W/native/board-generic/ $extra"
     # The main board twice: main (the demo: Kiln's glue at 2 kHz on ideal
@@ -208,6 +241,7 @@ build_board() {
     local names=("$b") n
     [ "$b" = main ] && names+=("$b-foc")
     for n in "${names[@]}"; do
+        [[ $n = m1d-* ]] && { echo "$n: its own Klipper $(git -C "$KLIPPER" rev-parse --short HEAD), emcc $(emcc --version | head -1 | sed 's/.*) //')"; continue; }
         echo "$n: Kiln $(git -C "$KILN" rev-parse --short HEAD), Klipper $(git -C "$KLIPPER" describe --always --tags 2>/dev/null), real dict $(basename "$(dirname "$dict")")/$(basename "$dict"), emcc $(emcc --version | head -1 | sed 's/.*) //')"
     done >> "$DEST/BUILD.txt.new"
 }
@@ -218,7 +252,7 @@ for b in "${BOARDS[@]}"; do
     build_board "$b"
 done
 # the boards not rebuilt keep their lines
-for b in main main-foc eboard heater level adxl ad5x-main ad5x-eboard ad5x-ifs; do
+for b in main main-foc eboard heater level adxl ad5x-main ad5x-eboard ad5x-ifs m1d-bridge m1d-f407 m1d-f103; do
     grep -q "^$b: " "$DEST/BUILD.txt.new" || grep "^$b: " "$DEST/BUILD.txt" >> "$DEST/BUILD.txt.new" 2>/dev/null || true
 done
 sort -o "$DEST/BUILD.txt" "$DEST/BUILD.txt.new"

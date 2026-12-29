@@ -24,7 +24,7 @@ const QUANTUM = 0.002;
  * @param {object} o
  * @param {any} o.py  a loaded Pyodide (cffi and jinja2 loaded)
  * @param {import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard} [o.board]  one board, on /dev/kiln
- * @param {{ board: import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard, path: string, usb?: (on: boolean) => void }[]} [o.boards]  several, each
+ * @param {{ board: import('./kilnboard.js').KilnBoard | import('./wasmboard.js').WasmBoard, path?: string, usb?: (on: boolean) => void }[]} [o.boards]  several, each
  *   on its device (the printer's MCUs); they run in lockstep together, a quantum at a time. `usb`: a
  *   board on the printer's USB, whose device comes and goes with its connection (told each time)
  * @param {{ path: string, answer: (line: string) => string }[]} [o.devices]  serial devices that answer
@@ -46,10 +46,11 @@ const QUANTUM = 0.002;
  * @param {() => void} [o.onKlippyStart]  a new klippy started (FIRMWARE_RESTART too)
  * @param {(here: number, host: number) => void} [o.onKlippyLoad]  klippy's load every 0.5 s of
  *   printer time: its work here, and as charged to the printer host (-1: none), over that time
+ * @param {import('./canbus.js').CanBus} [o.can]  the CAN bus the boards given without a path sit on
  * @param {(name: string) => Promise<Uint8Array | null>} [o.fetchGcode]  a G-code file from a real
  *   Moonraker's gcodes folder (null: none); given, a print fetches its file first (kiln_lockstep.py)
  */
-export async function setupKlippyHost({ py, board, boards, devices = [], files, onResponse = () => {}, onStatus = () => {}, pace, world, onApi, onKlippyStart, fetchGcode, onKlippyLoad }) {
+export async function setupKlippyHost({ py, board, boards, devices = [], files, onResponse = () => {}, onStatus = () => {}, pace, world, onApi, onKlippyStart, fetchGcode, onKlippyLoad, can }) {
   boards = boards ?? [{ board, path: '/dev/kiln' }];
   const FS = py.FS;
   for (const [path, data] of Object.entries(files)) {
@@ -63,6 +64,7 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
   const opened = boards.map(() => 0);
   const ports = []; // the USB boards'
   boards.forEach(({ board: bd, path, usb }, i) => {
+    if (!path) return; // on the CAN bus
     let rxq = new Uint8Array(0);
     const fill = () => {
       const more = bd.readTx();
@@ -112,6 +114,8 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
       }
     });
   });
+
+  can?.register(FS);
 
   // Devices that answer lines
   devices.forEach(({ path, answer }, i) => {
@@ -228,6 +232,7 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
     status(json) { onStatus(JSON.parse(json)); },
     async advance(waketime) {
       const target = waketime - T0;
+      if (can?.unread()) return T0 + now(); // klippy reads them first
       for (;;) {
         const step = boards.length > 1 ? Math.min(target, now() + QUANTUM) : target;
         // the pace's wait ends early when G-code comes in
@@ -236,12 +241,14 @@ export async function setupKlippyHost({ py, board, boards, devices = [], files, 
         boards.forEach(({ board: bd }) => bd.resume(step * 1e9));
         for (let i = 0; i < boards.length; i++) seqs[i] = await boards[i].board.parked(seqs[i]);
         ports.forEach((look) => look());
+        const frames = can?.route();
         boards.forEach(({ board: bd }, i) => { if (!opened[i] && bd.txPending()) bd.readTx(); });
-        if (now() >= target - 1e-9 || boards.some(({ board: bd }, i) => opened[i] && bd.txPending())) break;
+        if (frames || now() >= target - 1e-9 || boards.some(({ board: bd }, i) => opened[i] && bd.txPending())) break;
       }
       return T0 + now();
     },
   };
+  if (can) host.can = can; // (py/m1d/pyodide/can.py)
   if (onKlippyStart) host.klippyStarted = onKlippyStart;
   if (fetchGcode) {
     // Moonraker's copy of `name` to `path` in klippy's FS; whether there was one

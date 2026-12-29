@@ -45,9 +45,6 @@ export interface PrinterProfile {
   // set to this printer: HelixScreen keeps the printer it was set to, and
   // the panel-size ones are another printer's. null: none runs for it
   helixPanel?: string | null;
-  // Its maker's own screen program on the server, shown on the Screen card:
-  // its name, where the page gets it, and what the card says of it
-  ownScreen?: { name: string; src: string; note: string };
   // A tool changer the simulation runs (T0-Tn): where each tool parks
   // (Klipper's xy_park_position), how far in front of its dock the head
   // lines up, and the speed it goes there at (mm/s)
@@ -82,10 +79,6 @@ export interface EmulatedBoard {
   bundle?: string;
   // Pyodide packages its klippy imports beyond cffi and jinja2
   packages?: string[];
-  // the boards and klippy run only on the server (the M1D:
-  // server/native/m1drun.sh), the page a client: where the page's server has
-  // their controls and their Moonraker
-  server?: { control: string; moonraker: string };
 }
 
 const nozzle = (maxTemp: number, pid: HeaterModel['pid']): HeaterModel => ({
@@ -317,16 +310,13 @@ export const FLSUN_V400: PrinterProfile = {
 };
 
 // The Sovol M1D: two heads on a gantry that flies over a fixed bed, the
-// right one changing between six nozzles. Emulated only, and only on the
-// server (Sovol's printer.cfg, from the printer's backup)
+// right one changing between six nozzles. Only on its own Klipper
+// (?engine=klipper), whose files come from its owner's backup
+// (py/m1d/stage_m1d.sh)
 export const SOVOL_M1D: PrinterProfile = {
   id: 'm1d',
   name: 'Sovol M1D',
   kinematics: 'corexy',        // (its readout; Klipper's is cartesian, dual_carriage)
-  board: {
-    machine: 'kiln-m1d-main', image: '', config: '', hostname: 'SOVOL',
-    server: { control: 'm1d-native/', moonraker: 'm1d-moonraker/' },
-  },
   min: [-13, -1, -5],
   max: [373, 305, 355],
   limits: {
@@ -352,16 +342,12 @@ export const SOVOL_M1D: PrinterProfile = {
   microsteps: 16,
   speedCap: 0,
   screen: { w: 854, h: 480 },
-  ownScreen: { name: 'Sovol', src: '/m1d-screen/screen/',
-    note: "Sovol's own screen program (sovol_ui), from the printer's file system on the server (server/native/), "
-      + "talking to this printer's Moonraker and klippy, seen and touched from here. " },
   bedCenter: [170, 150],
 };
 
 // The emulated deltas, by ?printer=
 export const FLSUN_DELTAS = [FLSUN_T1, FLSUN_V400];
 // the printers the emulated page boots on boards of their own (profile.board)
-// (not SOVOL_M1D: what runs its boards and klippy isn't here, README.md)
 export const BOARD_PROFILES: PrinterProfile[] = [...FLSUN_DELTAS, PROFILES.find((p) => p.id === 'ad5x')!,
   PROFILES.find((p) => p.id === 'u1')!];
 
