@@ -21,7 +21,8 @@
 #           py/m1d/save_m1d.sh sovol@PRINTER
 #           (a backup of its whole disk does too: only the same files are
 #           taken out of it), or a folder it is unpacked in
-#   WORK:   where it is unpacked and built (default build/m1d)
+#   WORK:   where it is unpacked and built (default build/m1d); another
+#           BACKUP than the last one is unpacked and built anew
 # Needs arm-none-eabi-gcc (the real builds' dictionaries: the boards' pins
 # and constants) and docker (Emscripten).
 set -euo pipefail
@@ -31,18 +32,26 @@ SIM=$(cd "$HERE/../.." && pwd)
 BACKUP=$(realpath "$1")
 W=${2:-$SIM/build/m1d}
 OUT=$SIM/public/m1d
-mkdir -p "$W/fw" "$OUT"
+mkdir -p "$W" "$OUT"
 W=$(realpath "$W")
 
-# The printer's files
-if [ ! -d "$W/root" ]; then
+# The printer's files. root.from has the checksum of the backup they are of
+WANT=(home/sovol/klipper home/sovol/printer_data/config home/sovol/mainsail-config
+      home/sovol/moonraker-timelapse/klipper_macro home/sovol/patch/.temperature_probe
+      usr/local/etc/user_config.ini)
+wanted() {      # those of a folder, as a tar
+    (cd "$BACKUP" && for p in "${WANT[@]}"; do [ ! -e "$p" ] || tar c --sort=name "$p"; done)
+}
+if [ -d "$BACKUP" ]; then
+    FROM=$(wanted | sha256sum)
+else
+    FROM=$(sha256sum < "$BACKUP")
+fi
+if [ ! -d "$W/root" ] || [ "$(cat "$W/root.from" 2>/dev/null)" != "$FROM" ]; then
     rm -rf "$W/root.new"
     mkdir "$W/root.new"
-    WANT=(home/sovol/klipper home/sovol/printer_data/config home/sovol/mainsail-config
-          home/sovol/moonraker-timelapse/klipper_macro home/sovol/patch/.temperature_probe
-          usr/local/etc/user_config.ini)
     if [ -d "$BACKUP" ]; then
-        (cd "$BACKUP" && for p in "${WANT[@]}"; do [ ! -e "$p" ] || tar c "$p"; done) | tar xi -C "$W/root.new"
+        wanted | tar xi -C "$W/root.new"
     else
         # the names start with ./ or not, as the tar was made
         P=$( (tar tzf "$BACKUP" 2>/dev/null || true) | head -1)
@@ -53,8 +62,12 @@ if [ ! -d "$W/root" ]; then
     for p in klipper/klippy klipper/src printer_data/config/printer.cfg; do
         [ -e "$W/root.new/home/sovol/$p" ] || { echo "no /home/sovol/$p in $BACKUP" >&2; exit 1; }
     done
+    # (the last backup's files, and the real builds of its Klipper)
+    rm -rf "$W/root.from" "$W/root" "$W/fw"
     mv "$W/root.new" "$W/root"
+    echo "$FROM" > "$W/root.from"
 fi
+mkdir -p "$W/fw"
 H=$W/root/home/sovol
 # (the save has no history; mcu/build.sh takes the tree's files from git)
 if [ ! -e "$H/klipper/.git" ]; then

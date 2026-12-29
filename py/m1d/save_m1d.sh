@@ -22,6 +22,10 @@ for p in home/sovol/klipper/Makefile home/sovol/klipper/COPYING home/sovol/klipp
     [ ! -e "$p" ] || printf '%s\n' "$p"
 done | tar cz --exclude=__pycache__ --exclude='*.pyc' -T -
 EOF
-tar tzf "$OUT.part" > /dev/null
+# (what stage_m1d.sh can't do without)
+FILES=$(tar tzf "$OUT.part")
+for p in klipper/klippy/ klipper/src/ printer_data/config/printer.cfg; do
+    grep -q "^home/sovol/$p" <<< "$FILES" || { echo "no /home/sovol/$p on $1: nothing saved" >&2; exit 1; }
+done
 mv "$OUT.part" "$OUT"
 ls -la "$OUT"
