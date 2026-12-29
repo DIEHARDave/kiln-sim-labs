@@ -30,13 +30,14 @@ export class KilnBoard {
    * @param {string} [o.name]  QEMU's -name: which of several alike boards (the U1's heads: e0-e3)
    * @param {boolean} [o.keepsFlash]  the image is the chip's whole flash and the board keeps what is
    *   written to it, over its resets (machines with a "flash" property); flash() reads it back
+   * @param {number} [o.shift]  the core's speed: an instruction takes 2^shift ns
    */
-  static async boot({ factory, instantiate, firmware, flags = 0, log = () => {}, machine = 'kiln-c5-mainboard', name, keepsFlash = false }) {
+  static async boot({ factory, instantiate, firmware, flags = 0, log = () => {}, machine = 'kiln-c5-mainboard', name, keepsFlash = false, shift = 0 }) {
     let memory;
     const M = await factory({
       arguments: ['-M', keepsFlash ? `${machine},flash=/fw.bin` : machine, ...(name ? ['-name', name] : []),
                   ...(keepsFlash ? [] : ['-kernel', '/fw.bin']), '-display', 'none',
-                  '-icount', 'shift=0,sleep=off', '-d', 'guest_errors',
+                  '-icount', `shift=${shift},sleep=off`, '-d', 'guest_errors',
                   // the translated code's buffer in the 256 MiB heap (qemu/wasm/0003-*.patch)
                   '-accel', 'tcg,tb-size=32',
                   '-monitor', 'none', '-serial', 'null'],

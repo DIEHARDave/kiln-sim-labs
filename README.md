@@ -592,8 +592,32 @@ Its touchscreen is upstream HelixScreen, which knows the printer
 Not here: Sovol's own touchscreen program, and its nozzle calibration by
 camera. The bus carries every frame at once and in order: no arbitration, no
 errors. The heaters' powers and masses, how far the filaments run and what
-turns the lock are estimates. The same boards for QEMU are in
-`qemu/hw/arm/kiln_m1d.c`; nothing here starts them.
+turns the lock are estimates.
+
+#### Your own firmware on its emulated boards
+
+To try a firmware before flashing it, build it from any Klipper tree,
+Sovol's or stock, and run the files on the seven boards in QEMU
+(`qemu/hw/arm/kiln_m1d.c`), in Node:
+
+    qemu/wasm/build.sh <QEMU v11.1.4 checkout>      # once: public/qemu/
+    py/m1d/stage_firmware.sh <Klipper checkout>     # build/m1d-firmware/
+    npm run m1d:firmware
+    npm run m1d:firmware -- G28 "M109 S200" "G1 X100 Y100 F9000"
+
+It builds what is committed there, and runs that tree's klippy with the
+boards in lockstep and the printer around them. A line of G-code that fails
+ends it with exit code 1; `mcu/test/m1dfirmware.mjs` has the rest (faults,
+filaments, a config of your own). Nothing runs outside Node, and nothing
+goes near a printer.
+
+Sovol's Klipper gets the config in `py/m1d/config/`. Stock Klipper gets
+`py/m1d/stock/printer.cfg`, a start with T0 only: homing, leveling, a bed
+mesh, heating and printing work, the nozzle changer and the feeder aren't in
+it.
+
+It can't show how a GD32 differs from the STM32 the boards are emulated as,
+the boot loaders and the flashing, or the CAN bus's errors.
 
 ### The Snapmaker U1
 
