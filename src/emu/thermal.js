@@ -14,12 +14,10 @@ const AMBIENT_C = 25;
 const BOARD_C = 39; // the real one idle (Kiln's docs/creator5/klipper.md)
 const STEP_S = 0.05; // integration step (the fastest time constant is seconds)
 
-// Klipper's "Generic 3950" (klippy/extras/temperature_sensors.cfg): a
-// Steinhart-Hart curve through 25 C 100 kOhm, 150 C 1770 Ohm and 250 C
-// 230 Ohm, the coefficients worked out as klippy's thermistor.py does
-// (not a plain beta 3950: that reads about 14 C low at 200 C)
-const SH = (() => {
-  const pts = [[25, 100000], [150, 1770], [250, 230]];
+// A Steinhart-Hart curve through three points, the coefficients worked out
+// as klippy's thermistor.py does (not a plain beta 3950: that reads about
+// 14 C low at 200 C)
+function steinhartHart(pts) {
   const [[it1, l1], [it2, l2], [it3, l3]] = pts.map(([t, r]) => [1 / (t + 273.15), Math.log(r)]);
   const ln3 = (x) => x * x * x;
   const it12 = it1 - it2, it13 = it1 - it3, l12 = l1 - l2, l13 = l1 - l3;
@@ -28,18 +26,27 @@ const SH = (() => {
   const c2 = (it12 - c3 * l3_12) / l12;
   const c1 = it1 - c2 * l1 - c3 * ln3(l1);
   return { c1, c2, c3 };
-})();
-
-/** The thermistor's resistance (Ohm) at tempC: the curve solved for ln R */
-export function ntcOhms(tempC) {
-  const y = 1 / (tempC + 273.15);
-  let x = Math.log(100000) + 3950 * (y - 1 / 298.15); // beta's guess
-  for (let i = 0; i < 20; i++) {
-    const f = SH.c1 + SH.c2 * x + SH.c3 * x * x * x - y;
-    x -= f / (SH.c2 + 3 * SH.c3 * x * x);
-  }
-  return Math.exp(x);
 }
+
+/** A thermistor's resistance (Ohm) at a temperature (C), from three points of it ([C, Ohm], as Klipper's sensor list has them): the curve solved for ln R */
+export function thermistor(pts) {
+  const { c1, c2, c3 } = steinhartHart(pts);
+  return (tempC) => {
+    const y = 1 / (tempC + 273.15);
+    let x = Math.log(100000) + 3950 * (y - 1 / 298.15); // beta's guess
+    for (let i = 0; i < 20; i++) {
+      const f = c1 + c2 * x + c3 * x * x * x - y;
+      x -= f / (c2 + 3 * c3 * x * x);
+    }
+    return Math.exp(x);
+  };
+}
+
+/** Klipper's "Generic 3950" (klippy/extras/temperature_sensors.cfg) */
+export const GENERIC_3950 = thermistor([[25, 100000], [150, 1770], [250, 230]]);
+
+/** The printers' usual one's resistance (Ohm) at tempC */
+export const ntcOhms = GENERIC_3950;
 
 // The level the ADC sees, 0-65535 of the supply, on a 4.7 kOhm pull-up
 export function ntcLevel(tempC) {
@@ -49,21 +56,31 @@ export function ntcLevel(tempC) {
 
 /**
  * Two nodes: the heater in a block (c1) that loses heat to the air
- * (loss) and warms the thermistor (c2) through `coupling`.
+ * (loss) and warms the thermistor (c2) through `coupling`. With `body`, a
+ * third: what the block also has to warm (a bed's plate, a hotend's heat
+ * sink), which loses heat of its own.
  */
 export class Node2 {
-  constructor({ watts, c1, c2, coupling, loss }) {
-    Object.assign(this, { watts, c1, c2, coupling, loss });
+  /** @param {{ watts: number, c1: number, c2: number, coupling: number, loss: number, body?: { c: number, coupling: number, loss: number } }} o */
+  constructor({ watts, c1, c2, coupling, loss, body }) {
+    Object.assign(this, { watts, c1, c2, coupling, loss, body });
     this.block = AMBIENT_C;
     this.temp = AMBIENT_C;
+    this.bodyTemp = AMBIENT_C;
   }
+  /** `on`: whether it heats, or how much of its power (0 to 1) */
   advance(dt, on) {
-    const p = on ? this.watts : 0;
+    const p = this.watts * Number(on);
     const n = Math.max(1, Math.ceil(dt / STEP_S));
     const h = dt / n;
     for (let i = 0; i < n; i++) {
       const flow = this.coupling * (this.block - this.temp);
-      this.block += (h * (p - flow - this.loss * (this.block - AMBIENT_C))) / this.c1;
+      let soak = 0;
+      if (this.body) {
+        soak = this.body.coupling * (this.block - this.bodyTemp);
+        this.bodyTemp += (h * (soak - this.body.loss * (this.bodyTemp - AMBIENT_C))) / this.body.c;
+      }
+      this.block += (h * (p - flow - soak - this.loss * (this.block - AMBIENT_C))) / this.c1;
       this.temp += (h * flow) / this.c2;
     }
   }

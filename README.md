@@ -30,6 +30,8 @@ localhost); where neither works the sim's own touchscreen takes its place.
 - `?printer=ad5x` or `?printer=creator5pro` and `?speed=20` set the
   printer and the simulation speed at load; the touchscreen's Settings
   change both.
+- `?printer=flsunt1` or `?printer=flsunv400`: the FLSun deltas, on Kiln's
+  Klipper and the sim's own touchscreen ([below](#the-flsun-t1-and-v400)).
 - `?printer=ad5x&nozzle=0.6`: the AD5X with that nozzle size saved (0.2 to
   1 mm, 0.4 without it), also in the top bar. In the tests:
   `startPrinter({ nozzle: 0.6 })`.
@@ -235,6 +237,34 @@ Run one board under a real klippy:
 cd mcu/harness
 BOARD=main MCU_STATS=/tmp/mcu.json python3 pty_bridge.py /tmp/kiln-sim-mcu &
 ```
+
+### The FLSun T1 and V400
+
+`?printer=flsunt1` and `?printer=flsunv400` run in the tab like the Creator
+5: Klipper's own MCU code in WebAssembly, Kiln's klippy in Pyodide, in
+lockstep. FLSun puts the same chip (STM32F103VE) and link on both mainboards,
+so both run one build (`mcu/build.sh flsun-main`).
+
+A delta homes and probes on its steps, so what the steps move is on the
+board's side, at their own clock (`mcu/board/sim_delta.c`): the drivers, the
+three carriages, the tower endstops, and the probe, exact to the step. The
+T1's TMC5160s answer on their software SPI pins (`sim_tmc5160.c`), the
+V400's TMC2209s on their UART pins (`tmcuart.c`). `src/emu/deltaworld.js`
+has each printer's pins and geometry, the heaters and the filament sensor,
+and notes a nozzle driven into the bed.
+
+No Kiln OS release has these printers yet, so klippy runs the
+bare-hardware configs, FLSun's stock pins and limits
+(`py/config/t1-stage-b.cfg`, `v400-stage-b.cfg`), with start and end macros
+of this repository (`py/config/flsun-print.cfg`). There is no HelixScreen
+build for them here either: the page shows the sim's own touchscreen.
+`py/stage_flsun.sh` packs klippy (`src/kiln/klippy-flsun.zip`).
+
+`npm run test:flsun` homes, moves, probes, heats, prints, restarts the
+firmware and runs out of filament on both, without the page.
+
+The heaters are fitted to a heat-up and cool-down of a real T1 and a real
+V400; the part fan and the plastic don't cool the nozzle here. The V400's accelerometer board is only on the emulated chip (below).
 
 ## The real firmware on an emulated chip (QEMU)
 

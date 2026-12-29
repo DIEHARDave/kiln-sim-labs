@@ -5,7 +5,7 @@
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
-export type KlipperPrinter = 'creator5pro' | 'ad5x' | 'm1d';
+export type KlipperPrinter = 'creator5pro' | 'ad5x' | 'm1d' | 'flsunt1' | 'flsunv400';
 
 export interface SimDevice {
   /** Kiln's device id and codename (device.toml) */
@@ -52,5 +52,19 @@ export const DEVICES: Record<KlipperPrinter, SimDevice> = {
     data: '/home/sovol/printer_data',
     spools: ['M1D T0', 'M1D T1', 'M1D T2', 'M1D T3', 'M1D T4', 'M1D T5', 'M1D T6'],
     center: [170, 150],
+  },
+  // (their hosts' chips as server/limits.py has them; `compatible` is what
+  // only HelixScreen reads, and they have no build of it here: made up)
+  flsunt1: {
+    id: 'flsunt1', codename: 'FLSunT1Pro', name: 'FLSun T1', model: 'T1',
+    compatible: 'flsun,t1\0', cpu: { desc: 'Rockchip RV1109 (simulated)', processor: 'armv7l', bits: '32bit', count: 2, memory: 1048576 }, os: KILN_OS, data: KILN_DATA,
+    spools: ['FLSun T1'],
+    center: [0, 0],
+  },
+  flsunv400: {
+    id: 'flsunv400', codename: 'flsun-v400', name: 'FLSun V400', model: 'V400',
+    compatible: 'flsun,v400\0', cpu: { desc: 'Cortex-A7 (simulated)', processor: 'armv7l', bits: '32bit', count: 4, memory: 1048576 }, os: KILN_OS, data: KILN_DATA,
+    spools: ['FLSun V400'],
+    center: [0, 0],
   },
 };

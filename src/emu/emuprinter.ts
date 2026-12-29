@@ -10,7 +10,7 @@
 
 import type { ConsoleLine } from '../sim/printer';
 import type { FileInfo, Status, Transport } from '../sim/moonraker';
-import type { PrinterProfile } from '../sim/profiles';
+import { bedCenter, type PrinterProfile } from '../sim/profiles';
 import type { Filaments } from './klipperprinters';
 import { E_MM_PER_STEP } from './world.js';
 
@@ -80,10 +80,7 @@ export class EmulatedPrinter {
     this.profile = profile;
     // where the head is at power-on: the firmware can't know, the view
     // starts it mid-bed
-    this.origin = [
-      (Math.max(0, profile.min[0]) + profile.max[0]) / 2,
-      (Math.max(0, profile.min[1]) + profile.max[1]) / 2,
-      10, 0];
+    this.origin = [...bedCenter(profile), 10, 0];
     this.prev.pos = [...this.origin];
   }
 

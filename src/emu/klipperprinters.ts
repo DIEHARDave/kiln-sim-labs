@@ -20,6 +20,8 @@ import adZip from '../kiln/klippy-ad5x.zip?url';
 import adMainWasm from '../mcu/wasm/ad5x-main.wasm?url';
 import adEboardWasm from '../mcu/wasm/ad5x-eboard.wasm?url';
 import adIfsWasm from '../mcu/wasm/ad5x-ifs.wasm?url';
+import flsunZip from '../kiln/klippy-flsun.zip?url';
+import flsunWasm from '../mcu/wasm/flsun-main.wasm?url';
 
 export interface BoardFiles {
   name: string;
@@ -42,6 +44,8 @@ export interface Filaments {
 /** What the worker asks of a printer's world */
 export interface World {
   update(): void;
+  /** one board, but no run longer than a lockstep step (klippyhost.js) */
+  stepwise?: boolean;
   position(): number[];
   takePath(): number[][];
   recentMotion(seconds: number): number[][];
@@ -54,7 +58,7 @@ export interface World {
   filaments?(): Filaments;
   /** the M1D: where its two heads have been since the last call, its docks and lanes */
   m1d?(): M1dPath;
-  /** a change made by hand on the page's Peripherals card (the M1D) */
+  /** a change made by hand on the page's Peripherals card (the M1D), or the filament at an FLSun's sensor */
   set?(change: Record<string, unknown>): void;
   /** what a power cut leaves as it is, for the next start's `kept` */
   keep?(): unknown;
@@ -79,6 +83,8 @@ export interface KlipperPrinterSetup {
   /** klippy's config, and where its virtual_sdcard looks */
   config: string;
   gcodes: string;
+  /** Files the zip hasn't got (path: text), put in place before the disk a power cut left */
+  files?: () => Promise<Record<string, string>>;
   /** Pyodide packages its klippy imports beyond cffi and jinja2 */
   packages?: string[];
   /** What to do about its files, when they aren't here (null: they are) */
@@ -182,4 +188,37 @@ const m1d: KlipperPrinterSetup = {
   },
 };
 
-export const KLIPPER_PRINTERS: Record<KlipperPrinter, KlipperPrinterSetup> = { creator5pro, ad5x, m1d };
+// The FLSun T1 and V400: one mainboard and one build of its firmware for
+// both, on Kiln's klippy with this repository's config of each (FLSun's
+// stock pins and limits): no Kiln OS release has them yet
+const flsun = (printer: 'flsunt1' | 'flsunv400', cfg: () => Promise<{ default: string }>): KlipperPrinterSetup => ({
+  zip: flsunZip,
+  ...KILN,
+  async files() {
+    const [config, macros] = await Promise.all([cfg(), import('../../py/config/flsun-print.cfg?raw')]);
+    return {
+      [KILN.config]: config.default.replace('path: /gcodes', `path: ${KILN.gcodes}`),
+      // (the config includes kiln-sim-*.cfg next to it)
+      [KILN.config.replace('printer.cfg', 'kiln-sim-print.cfg')]: macros.default,
+    };
+  },
+  boards: () => [
+    { name: 'flsun-main', path: '/dev/kiln', load: () => import('../mcu/wasm/flsun-main.mjs'), wasm: flsunWasm, dict: () => import('../mcu/wasm/flsun-main.dict?raw') },
+  ],
+  async world([board]) {
+    const { DeltaWorld } = await import('./deltaworld.js');
+    const w = new DeltaWorld({ board, printer, path: true });
+    return {
+      world: {
+        stepwise: w.stepwise,
+        update: () => w.update(), position: () => w.position(), takePath: () => w.takePath(),
+        recentMotion: (s) => w.recentMotion(s), log: w.log,
+        angles: () => w.angles(), events: () => [], tool: () => 0, set: (change) => w.set(change),
+      },
+    };
+  },
+});
+const flsunt1 = flsun('flsunt1', () => import('../../py/config/t1-stage-b.cfg?raw'));
+const flsunv400 = flsun('flsunv400', () => import('../../py/config/v400-stage-b.cfg?raw'));
+
+export const KLIPPER_PRINTERS: Record<KlipperPrinter, KlipperPrinterSetup> = { creator5pro, ad5x, m1d, flsunt1, flsunv400 };

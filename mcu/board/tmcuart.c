@@ -5,7 +5,8 @@
 // what Klipper's host code (klippy/extras/tmc2209.py, tmc_uart.py) asks of
 // it: registers keep what is written, IFCNT counts the writes, no faults.
 // The step size is not modeled: the world's extruder (src/emu/world.js)
-// takes Kiln's 16 microsteps.
+// takes Kiln's 16 microsteps, the FLSun V400's axes the driver's own
+// setting (tmcuart_regs, sim_delta.c).
 //
 // Copyright (C) 2026  Hunter Laux
 // This file may be distributed under the terms of the GNU GPLv3 license.
@@ -15,12 +16,13 @@
 #include "basecmd.h" // oid_alloc
 #include "command.h" // DECL_COMMAND
 #include "sched.h" // DECL_TASK
+#include "simulator/sim_tmcuart.h" // tmcuart_regs
 
 enum { GCONF = 0x00, GSTAT = 0x01, IFCNT = 0x02, IOIN = 0x06,
        IHOLD_IRUN = 0x10, CHOPCONF = 0x6c, DRV_STATUS = 0x6f };
 
 struct tmcuart_s {
-    uint8_t report, read_len, addr;
+    uint8_t report, read_len, addr, pin;
     uint8_t reply[10];
     uint32_t regs[128];
 };
@@ -74,6 +76,7 @@ command_config_tmcuart(uint32_t *args)
     struct tmcuart_s *t = oid_alloc(args[0], command_config_tmcuart
                                     , sizeof(*t));
     t->addr = CONFIG_SIM_TMC_ADDR;
+    t->pin = args[3];
     // The TMC2209's values at power-up (datasheet)
     t->regs[GCONF] = 0x00000041;
     t->regs[GSTAT] = 0x00000001;
@@ -121,6 +124,19 @@ command_tmcuart_send(uint32_t *args)
     sched_wake_task(&tmcuart_wake);
 }
 DECL_COMMAND(command_tmcuart_send, "tmcuart_send oid=%c write=%*s read=%c");
+
+// The registers of the driver on a pin (its UART's); 0: Klipper hasn't set
+// one up there
+uint32_t *
+tmcuart_regs(uint8_t pin)
+{
+    uint8_t oid;
+    struct tmcuart_s *t;
+    foreach_oid(oid, t, command_config_tmcuart)
+        if (t->pin == pin)
+            return t->regs;
+    return 0;
+}
 
 void
 tmcuart_task(void)

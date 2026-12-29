@@ -60,6 +60,9 @@ config SIM_LDC1612
 config SIM_LIS2DW_SW
     bool "A LIS2DW on PB12 to PB15, SPI by hand (the Sovol M1D's toolheads)"
 
+config SIM_DELTA
+    bool "A delta around the board and its drivers (the FLSun T1 and V400)"
+
 config SIM_TACHO
     bool "Input pins that swing at a rate the host sets (fans' tachometers)"
 

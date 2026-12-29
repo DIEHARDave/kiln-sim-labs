@@ -1,5 +1,5 @@
 // A printer on Klipper's own MCU code, in a worker (klipperprinters.ts: the
-// Creator 5 Pro, the AD5X, the M1D): its boards in WebAssembly (src/mcu/wasm/,
+// Creator 5 Pro, the AD5X, the M1D, the FLSun T1 and V400): its boards in WebAssembly (src/mcu/wasm/,
 // WasmBoard), Kiln OS's klippy and config (the M1D: its own) (Pyodide, src/kiln/) in lockstep
 // with them, and the printer around them (world.js, ad5xworld.js: motion,
 // switches, tools or filament, probe, heaters). Everything runs on this thread, so the page
@@ -215,6 +215,10 @@ async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
   await py.loadPackage(['cffi', 'jinja2', ...(printer.packages ?? [])]);
   py.unpackArchive(await (await fetch(printer.zip)).arrayBuffer(), 'zip', { extractDir: '/' });
   pyFS = py.FS;
+  for (const [path, text] of Object.entries(await printer.files?.() ?? {})) {
+    py.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+    py.FS.writeFile(path, text);
+  }
   if (m.nozzle) py.FS.writeFile(NOZZLE_FILE, nozzleConfig(m.nozzle));
   // back on after a power cut: the disk as the plug left it
   if (m.disk) writeDisk(py.FS, m.disk);
