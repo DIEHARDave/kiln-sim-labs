@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// How fast the Sovol M1D runs: its seven boards (public/m1d/,
-// py/m1d/stage_m1d.sh) and its klippy in lockstep, idle and moving, as
+// How fast the Sovol M1D runs: its seven boards (m1dprinter.mjs
+// says which) and its klippy in lockstep, idle and moving, as
 // printer seconds per wall second. RE= filters klippy's log, V=1 shows
 // its responses, LIMIT= is the most wall seconds.
 // node --experimental-wasm-jspi mcu/test/m1dspeed.mjs
@@ -10,8 +10,7 @@ import { loadPyodide } from 'pyodide';
 import { WasmBoard } from '../../src/emu/wasmboard.js';
 import { CanBus } from '../../src/emu/canbus.js';
 import { setupKlippyHost } from '../../src/emu/klippyhost.js';
-const SIM = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
-const W = path.join(SIM, 'public/m1d');
+import { W, unpack } from './m1dprinter.mjs';
 const BOARDS = [['mcu', 'bridge', '21d37c023dda'], ['main', 'f407', '0d1445047cdd'], ['t0', 'f103', 'f65978b910d2'],
   ['flex', 'f103', '152c3e76629a'], ['nozzle', 'f103', '393a53a4cf57'], ['feed', 'f103', 'ceb4643d46c8'], ['chamber', 'f103', 'cf1a7b6fb14b']];
 const T = Date.now(), wall = () => (Date.now() - T) / 1000;
@@ -28,7 +27,7 @@ const can = new CanBus(boards);
 const RE = new RegExp(process.env.RE || 'rror|xception|Traceback|File|hutdown|!!|kiln:');
 const py = await loadPyodide({ stdout: (s) => { if (!s.startsWith('Stats') && RE.test(s)) console.log(`[k] ${s.slice(0, 300)}`); }, stderr: (s) => console.log(`[k!] ${s}`) });
 await py.loadPackage(['cffi', 'jinja2', 'numpy']);
-py.unpackArchive(new Uint8Array(fs.readFileSync(path.join(W, 'klippy.zip'))), 'zip', { extractDir: '/' });
+unpack(py);
 let ready, pending = null;
 const isReady = new Promise((r) => { ready = r; });
 let events = 0;

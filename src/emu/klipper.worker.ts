@@ -185,11 +185,9 @@ function writeFile(name: string, text: string) {
 
 async function start(m: Extract<ToKlipper, { kind: 'start' }>) {
   speed = m.speed;
-  const printer = KLIPPER_PRINTERS[m.printer];
+  const known = KLIPPER_PRINTERS[m.printer], printer = await known.own?.() ?? known;
   gcodes = printer.gcodes;
   store.setDevice(DEVICES[m.printer]);
-  const missing = await printer.missing?.();
-  if (missing) throw new Error(missing);
   const log = (text: string) => post({ kind: 'log', text });
   const files = printer.boards(m.motors);
   post({ kind: 'stage', text: `Starting the ${files.length} boards…` });

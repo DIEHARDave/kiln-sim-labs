@@ -4,17 +4,20 @@
 #
 #  - without a BACKUP: Sovol's Klipper as kilnos-labs publishes it (GPLv3,
 #    KLIPPER_REPO below) with this repository's own config, py/m1d/config/.
-#    Nothing in it is from anybody's printer
+#    Nothing in it is from anybody's printer. Goes to src/m1d/, which is
+#    committed: kilnos.org and a fresh clone run it. The config stays out of
+#    its klippy.zip: the page takes it from py/m1d/config/
 #  - with one: the owner's own printer, its Klipper and Sovol's config. None
 #    of those files are in this repository, and what this makes of them
-#    stays on this computer
+#    stays on this computer: public/m1d/ (git-ignored), which the dev
+#    server's page takes instead of src/m1d/ when it's there
 #
-# Both go to public/m1d/ (git-ignored):
+# Both make:
 #
-#  - public/m1d/m1d-*.wasm: the seven boards' firmware, Sovol's Klipper
+#  - m1d-*.wasm: the seven boards' firmware, Sovol's Klipper
 #    (the backup's: its ~/klipper) as WebAssembly (mcu/build.sh). Three builds:
 #    the CAN bridge, the other STM32F407 and the five STM32F103s
-#  - public/m1d/klippy.zip, unpacked at / in place of klippy.zip when the
+#  - klippy.zip, unpacked at / in place of klippy.zip when the
 #    M1D boots: its klippy, with its chelper built for Pyodide
 #    (build_chelper.sh), the lockstep glue and py/m1d/pyodide; its config,
 #    where it has it (/home/sovol/printer_data/config). Add-ons put on the
@@ -43,7 +46,8 @@ KLIPPER_REV=ab815b77f25cb4d6c81a3f7b5c8625f3b4a04cae
 BACKUP=
 [ -z "${1:-}" ] || BACKUP=$(realpath "$1")
 if [ -n "$BACKUP" ]; then W=${2:-$SIM/build/m1d}; else W=${2:-$SIM/build/m1d-public}; fi
-OUT=$SIM/public/m1d
+OUT=$SIM/src/m1d
+[ -z "$BACKUP" ] || OUT=$SIM/public/m1d
 mkdir -p "$W" "$OUT"
 W=$(realpath "$W")
 
@@ -141,8 +145,9 @@ fi
 cp "$W/root/usr/local/etc/user_config.ini" "$T/usr/local/etc/" 2>/dev/null || true
 C=$T/home/sovol/printer_data/config
 CONFIG=$H/printer_data/config
-[ -n "$BACKUP" ] || CONFIG=$HERE/config
+[ -n "$BACKUP" ] || CONFIG=$T # (none in it: the page brings py/m1d/config)
 for f in "$CONFIG"/*.cfg; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
     n=${f##*/}
     case $n in printer-[0-9]*) continue ;; esac # (Klipper's own copies)
     if [ -L "$f" ]; then

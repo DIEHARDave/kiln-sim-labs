@@ -49,6 +49,8 @@ function fmtTime(s: number): string {
 }
 
 export interface PanelSettings {
+  /** What the printer runs, in the top bar (Kiln OS) */
+  title?: string;
   profiles: { id: string; name: string }[];
   profileId: string;
   speeds: number[];
@@ -124,7 +126,7 @@ export class Panel {
     const bar = el('header', 'hx-bar');
     this.refs.state = el('span', 'hx-state');
     this.refs.barTemps = el('span', 'hx-bar-temps');
-    bar.append(el('span', 'hx-name', 'Kiln OS'), this.refs.state, this.refs.barTemps);
+    bar.append(el('span', 'hx-name', this.settings.title ?? 'Kiln OS'), this.refs.state, this.refs.barTemps);
     main.appendChild(bar);
     const body = el('div', 'hx-body');
     main.appendChild(body);

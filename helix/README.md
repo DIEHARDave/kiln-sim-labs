@@ -39,8 +39,8 @@ into `public/helix/`
 and checks them against `SHA256SUMS`. To make a new one:
 
 ```sh
-for p in creator5 ad5x; do
-  PRINTER=$p helix/build.sh                    # build/helix-src, build/helix-ad5x
+for p in creator5 ad5x m1d; do
+  PRINTER=$p helix/build.sh                    # build/helix-src, build/helix-<p>
   PRINTER=$p py/stage_helix.sh                 # public/helix/
 done
 gh release create helixscreen-wasm-<n> public/helix/* \

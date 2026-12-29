@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Sovol M1D from boot to a filament in its changer: homing, the gantry
 // leveled on the bed probe, nozzles taken from their docks and put back, the
-// feeder. npm run test:m1d, once py/m1d/stage_m1d.sh has made public/m1d/
-// (without it there is nothing to run).
+// feeder. npm run test:m1d; with the owner's own printer in public/m1d/
+// (py/m1d/stage_m1d.sh BACKUP) it runs that.
 
 import assert from 'node:assert/strict';
-import { staged, startPrinter } from './m1dprinter.mjs';
+import { startPrinter } from './m1dprinter.mjs';
 
-if (!staged()) {
-  console.log('skipped: no public/m1d/ (py/m1d/stage_m1d.sh)');
-  process.exit(0);
-}
 // (Node would print all of Pyodide with an uncaught error)
 process.on('uncaughtException', (e) => { console.error(e.message); process.exit(1); });
 const p = await startPrinter();

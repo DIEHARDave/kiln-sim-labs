@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Sovol M1D in Node: its seven boards (public/m1d/, staged by
-// py/m1d/stage_m1d.sh) under Sovol's klippy, in lockstep, with the printer around them (src/emu/m1dworld.js). As
+// The Sovol M1D in Node: its seven boards (src/m1d/, or the owner's own
+// printer in public/m1d/: py/m1d/stage_m1d.sh) under Sovol's klippy, in
+// lockstep, with the printer around them (src/emu/m1dworld.js). As
 // ad5xprinter.mjs; needs --experimental-wasm-jspi.
 
 import fs from 'node:fs';
@@ -12,10 +13,17 @@ import { setupKlippyHost } from '../../src/emu/klippyhost.js';
 import { M1D_BOARDS, M1dWorld } from '../../src/emu/m1dworld.js';
 
 const SIM = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
-const W = path.join(SIM, 'public/m1d');
+const OWN = path.join(SIM, 'public/m1d'), CFG = path.join(SIM, 'py/m1d/config');
+const own = fs.existsSync(path.join(OWN, 'klippy.zip'));
+export const W = own ? OWN : path.join(SIM, 'src/m1d');
 export const CONFIG = '/home/sovol/printer_data/config/printer.cfg';
 
-export const staged = () => fs.existsSync(path.join(W, 'klippy.zip'));
+/** klippy and its config (the owner's is in the zip, ours in py/m1d/config/), unpacked at / */
+export function unpack(py) {
+  py.unpackArchive(new Uint8Array(fs.readFileSync(path.join(W, 'klippy.zip'))), 'zip', { extractDir: '/' });
+  if (own) return;
+  for (const f of fs.readdirSync(CFG)) if (f.endsWith('.cfg')) py.FS.writeFile(path.join(path.dirname(CONFIG), f), fs.readFileSync(path.join(CFG, f)));
+}
 
 /**
  * Boot the printer; resolves once klippy is Ready.
@@ -39,7 +47,7 @@ export async function startPrinter({ log = () => {}, onResponse = () => {}, file
   const world = new M1dWorld({ boards, can });
   const py = await loadPyodide({ stdout: (s) => !s.startsWith('Stats') && log(`[klippy] ${s}`), stderr: (s) => log(`[klippy!] ${s}`) });
   await py.loadPackage(['cffi', 'jinja2', 'numpy']);
-  py.unpackArchive(new Uint8Array(fs.readFileSync(path.join(W, 'klippy.zip'))), 'zip', { extractDir: '/' });
+  unpack(py);
   for (const [p, text] of Object.entries(files)) py.FS.writeFile(p, text);
 
   let ready, failed, pending = null, status = {};

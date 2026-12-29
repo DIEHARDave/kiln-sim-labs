@@ -22,6 +22,10 @@ import adEboardWasm from '../mcu/wasm/ad5x-eboard.wasm?url';
 import adIfsWasm from '../mcu/wasm/ad5x-ifs.wasm?url';
 import flsunZip from '../kiln/klippy-flsun.zip?url';
 import flsunWasm from '../mcu/wasm/flsun-main.wasm?url';
+import m1dZip from '../m1d/klippy.zip?url';
+import m1dBridgeWasm from '../m1d/m1d-bridge.wasm?url';
+import m1dF407Wasm from '../m1d/m1d-f407.wasm?url';
+import m1dF103Wasm from '../m1d/m1d-f103.wasm?url';
 
 export interface BoardFiles {
   name: string;
@@ -87,8 +91,8 @@ export interface KlipperPrinterSetup {
   files?: () => Promise<Record<string, string>>;
   /** Pyodide packages its klippy imports beyond cffi and jinja2 */
   packages?: string[];
-  /** What to do about its files, when they aren't here (null: they are) */
-  missing?: () => Promise<string | null>;
+  /** The same printer on its owner's own files, when they are here */
+  own?: () => Promise<KlipperPrinterSetup | null>;
   boards: (motors: 'demo' | 'foc') => BoardFiles[];
   world: (boards: WasmBoard[], plantModel: boolean, kept?: unknown) => Promise<{ world: World; can?: CanBus; devices?: { path: string; answer(line: string): string }[] }>;
 }
@@ -147,29 +151,46 @@ const ad5x: KlipperPrinterSetup = {
   },
 };
 
-// The Sovol M1D on Sovol's own Klipper, which isn't in this repository or on
-// kilnos.org: py/m1d/stage_m1d.sh makes public/m1d/ from its published
-// source, or from the owner's printer, so its files are fetched by name, not
-// imported. Its seven boards are three builds, on a CAN bus
-const M1D_FILES = new URL(`${import.meta.env.BASE_URL}m1d/`, self.location.origin).href;
+// The Sovol M1D on Sovol's own Klipper, from its published source, with this
+// repository's config (py/m1d/stage_m1d.sh makes src/m1d/). Its seven boards
+// are three builds, on a CAN bus
+const M1D_BUILDS: Record<string, Pick<BoardFiles, 'load' | 'wasm' | 'dict'>> = {
+  bridge: { load: () => import('../m1d/m1d-bridge.mjs'), wasm: m1dBridgeWasm, dict: () => import('../m1d/m1d-bridge.dict?raw') },
+  f407: { load: () => import('../m1d/m1d-f407.mjs'), wasm: m1dF407Wasm, dict: () => import('../m1d/m1d-f407.dict?raw') },
+  f103: { load: () => import('../m1d/m1d-f103.mjs'), wasm: m1dF103Wasm, dict: () => import('../m1d/m1d-f103.dict?raw') },
+};
+const M1D_CONFIG = '/home/sovol/printer_data/config';
 const m1d: KlipperPrinterSetup = {
-  zip: `${M1D_FILES}klippy.zip`,
-  config: '/home/sovol/printer_data/config/printer.cfg',
+  zip: m1dZip,
+  config: `${M1D_CONFIG}/printer.cfg`,
   gcodes: '/home/sovol/printer_data/gcodes',
   packages: ['numpy'],
-  async missing() {
-    // (a dev server answers a file it hasn't got with the page itself)
-    const r = await fetch(`${M1D_FILES}BUILD.txt`, { cache: 'no-store' }).catch(() => null);
-    if (r?.ok && (await r.text()).startsWith('m1d-')) return null;
-    return "the M1D runs Sovol's own Klipper, which the simulator doesn't come with. "
-      + 'py/m1d/stage_m1d.sh fetches and builds it (README.md, "The Sovol M1D")';
+  async files() {
+    const cfg = import.meta.glob<string>('../../py/m1d/config/*.cfg', { query: '?raw', import: 'default' });
+    return Object.fromEntries(await Promise.all(Object.entries(cfg)
+      .map(async ([path, load]) => [`${M1D_CONFIG}/${path.slice(path.lastIndexOf('/') + 1)}`, await load()])));
   },
-  boards: () => M1D_BOARDS.map(({ name, build, uuid }) => ({
-    name, uuid,
-    load: () => import(/* @vite-ignore */ `${M1D_FILES}m1d-${build}.mjs`),
-    wasm: `${M1D_FILES}m1d-${build}.wasm`,
-    dict: async () => ({ default: await (await fetch(`${M1D_FILES}m1d-${build}.dict`)).text() }),
-  })),
+  // the owner's printer, staged in public/m1d/: never on kilnos.org or in a
+  // build (vite.public.js), so fetched by name, not imported
+  async own() {
+    if (import.meta.env.VITE_SITE === '1') return null;
+    const at = new URL(`${import.meta.env.BASE_URL}m1d/`, self.location.origin).href;
+    // (a dev server answers a file it hasn't got with the page itself)
+    const r = await fetch(`${at}BUILD.txt`, { cache: 'no-store' }).catch(() => null);
+    if (!r?.ok || !(await r.text()).startsWith('m1d-')) return null;
+    return {
+      ...m1d,
+      zip: `${at}klippy.zip`,
+      files: undefined,
+      boards: () => M1D_BOARDS.map(({ name, build, uuid }) => ({
+        name, uuid,
+        load: () => import(/* @vite-ignore */ `${at}m1d-${build}.mjs`),
+        wasm: `${at}m1d-${build}.wasm`,
+        dict: async () => ({ default: await (await fetch(`${at}m1d-${build}.dict`)).text() }),
+      })),
+    };
+  },
+  boards: () => M1D_BOARDS.map(({ name, build, uuid }) => ({ name, uuid, ...M1D_BUILDS[build] })),
   async world(boards, _plant, kept) {
     const [{ M1dWorld }, { CanBus }] = await Promise.all([import('./m1dworld.js'), import('./canbus.js')]);
     const can = new CanBus(boards);
