@@ -18,6 +18,9 @@ export async function start({ log, onResponse }) {
     dir: process.env.M1D ?? path.join(SIM, 'build/m1d-kiln'), log, onResponse, onShutdown: () => {},
     onEnd: (why) => { console.log(`FAIL ${why}`); process.exit(1); },
   });
+  // Klipper needs a while to line up the clocks of seven boards: homed right
+  // after the start, X or Y could be up to 0.2 mm off here
+  await p.wait(15);
   const w = p.world, hits = [];
   let lockStuck = false, entered = null, close = false;
   // The world has no walls: what a real changer would hit is watched here,
@@ -54,6 +57,7 @@ export async function start({ log, onResponse }) {
     nozzle: at,
     useMesh: [],
     knowNozzles,
+    nozzles: { height: NOZZLE_OFF.map((o) => o[2]) },
     forget: (n) => p.gcode(`SAVE_VARIABLE VARIABLE=tool_offset_t${n} VALUE=None`),
     plate: () => 0, // the model's plate is flat
     levelFirst: ['QUAD_GANTRY_LEVEL', 'G28 Z'],

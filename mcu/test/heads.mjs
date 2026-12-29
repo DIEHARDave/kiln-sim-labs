@@ -294,6 +294,26 @@ const WAYS = {
         check(Math.abs(got - z) < 0.05, `T${n}: ${got} (really ${z})`);
       }
     },
+    /** every nozzle presses one switch; what is saved keeps it off the bed */
+    async nozzle_switch(t) {
+      const { p, run, check } = t, all = p.nozzles.height.map((_, n) => n);
+      for (const n of all.slice(1)) await p.forget(n);
+      for (const l of ['G28', ...p.levelFirst]) await run(l, true);
+      const early = await run(`T${all[1]}`) || await run(`TOOL_ALIGN_HEIGHT TARGET=T${all[1]}`);
+      check(/T0 first/.test(early), `T${all[1]} before T0: ${early || 'not refused'}`);
+      for (const n of all) { await run(`T${n}`, true); await run(`TOOL_ALIGN_HEIGHT TARGET=T${n}`, true); }
+      await run('TOOL_ALIGN_SAVE AXES=Z', true);
+      const got = p.status('kiln_multihead_offsets').offsets.map((o) => o[2]);
+      const off = Math.max(...all.map((n) => Math.abs(got[n] - p.nozzles.height[n])));
+      check(off < 0.02, `heights ${got.map((z) => z.toFixed(3)).join(', ')} (really ${p.nozzles.height.join(', ')}), ${off.toFixed(3)} off at most`);
+      for (const n of all.slice(1)) {
+        for (const l of [`T${n}`, 'G90', 'G1 Z3 F600', 'G1 X130 Y130 F6000', 'G1 Z0.3 F600', 'M400']) await run(l, true);
+        await p.wait(0.5);
+        const gap = p.nozzle()[2];
+        check(Math.abs(gap - 0.3) < 0.03, `T${n} then prints at Z 0.3 ${gap.toFixed(3)} over the bed`);
+        await run('G1 Z5 F600', true);
+      }
+    },
   },
 };
 async function measured(t, what) {
