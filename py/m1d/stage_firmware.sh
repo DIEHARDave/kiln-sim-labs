@@ -33,11 +33,10 @@ CONFIG=${3:-$HERE/$([ -n "$SOVOL" ] && echo config || echo stock)}
 cp "$ID" "$T/chipid.c"
 
 build() {       # BOARD CHIP ID_BYTE
-    # (behind the board's boot loader: 32 KiB on the F407s, 8 KiB on the
-    # F103s, said here so that a change of Klipper's defaults can't move it)
-    local menu=MMENU start=8000 at=0x8008000 chip="CONFIG_MACH_STM32$2=y"
-    [ "$2" = F407 ] || { start=2000; at=0x8002000; }
-    chip+=$'\n'"CONFIG_STM32_FLASH_START_$start=y"
+    # (behind the boot loader's 32 KiB, as on the real boards: the F103s too,
+    # where Klipper's default is 8 KiB)
+    local menu=MMENU at=0x8008000 chip="CONFIG_MACH_STM32$2=y"
+    chip+=$'\nCONFIG_STM32_FLASH_START_8000=y'
     # the bridge's USB on PA11/PA12, every board's CAN on PB8/PB9 at 1 Mbit
     [ "$1" != mcu ] || { menu=CMENU; chip+=$'\nCONFIG_STM32_USBCANBUS_PA11_PA12=y'; }
     if [ -n "$SOVOL" ]; then

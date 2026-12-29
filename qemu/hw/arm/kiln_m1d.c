@@ -17,9 +17,10 @@
  *                    motor, six filament switches and motion sensors)
  *   kiln-m1d-chamber STM32F103: the optional chamber heater
  *
- * Klipper is built for a boot loader in front of it (8 KiB on the F103s,
- * 32 KiB on the F407s, Klipper's defaults). The loader isn't modeled: the
- * core starts at Klipper's vector table, as the loader's jump would.
+ * Klipper starts 32 KiB into the flash on every board, behind a boot loader
+ * (CanBoot): read from six boards of a real printer; the chamber heater's
+ * is taken to be the same. The loader isn't modeled: the core starts at
+ * Klipper's vector table, as the loader's jump would.
  * The chips' pins are the ones in Sovol's stock configuration.
  *
  * The boards run in lockstep only (the bridge page, kiln_common.h). Their
@@ -65,8 +66,7 @@
 
 #define FLASH_BASE      0x08000000
 #define SRAM_BASE       0x20000000
-#define APP_F1          0x2000      /* Klipper in the flash, after the boot loader */
-#define APP_F4          0x8000
+#define APP_START       0x8000      /* Klipper in the flash, after the boot loader */
 #define PERIPH_BASE     0x40000000
 #define PERIPH_SIZE     0x20000000
 #define IWDG_BASE       0x40003000
@@ -2474,7 +2474,7 @@ static void m1d_init(MachineState *machine, const M1dBoard *b)
     qdev_prop_set_uint8(dev, "num-prio-bits", 4);
     qdev_prop_set_string(dev, "cpu-type", cpu);
     icount_relaxed_io = !getenv("KILN_EXACT_IO");
-    uint32_t app = b->f4 ? APP_F4 : APP_F1;
+    uint32_t app = APP_START;
     qdev_prop_set_uint32(dev, "init-svtor", FLASH_BASE + app);
     qdev_prop_set_uint32(dev, "init-nsvtor", FLASH_BASE + app);
     qdev_connect_clock_in(dev, "cpuclk", cpuclk);
