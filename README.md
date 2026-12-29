@@ -263,8 +263,8 @@ build for them here either: the page shows the sim's own touchscreen.
 `npm run test:flsun` homes, moves, probes, heats, prints, restarts the
 firmware and runs out of filament on both, without the page.
 
-The heaters' powers and masses are estimates, not measured on a T1 or a
-V400. The V400's accelerometer board is only on the emulated chip (below).
+The heaters are fitted to a heat-up and cool-down of a real T1 and a real
+V400; the part fan and the plastic don't cool the nozzle here. The V400's accelerometer board is only on the emulated chip (below).
 
 ## The real firmware on an emulated chip (QEMU)
 

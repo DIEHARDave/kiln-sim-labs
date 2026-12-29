@@ -4,6 +4,7 @@
 // This file may be distributed under the terms of the GNU GPLv3 license.
 import { describe, expect, it } from 'vitest';
 import { DELTAS, spec } from '../src/emu/deltaworld.js';
+import { Node2 } from '../src/emu/thermal.js';
 import t1Config from '../py/config/t1-stage-b.cfg?raw';
 import v400Config from '../py/config/v400-stage-b.cfg?raw';
 
@@ -53,5 +54,25 @@ describe.each([['flsunt1', t1Config], ['flsunv400', v400Config]] as const)('%s',
     const s = spec(d);
     expect(s).toHaveLength(8 + 4 * 9 + 3 + 1 + 1);
     expect(s.every(Number.isFinite)).toBe(true);
+  });
+});
+
+// Full power from about room temperature on the real printers (2026-12-29):
+// seconds after the heater went on, and the temperature Klipper read
+describe.each([
+  ['flsunt1', 'hotend', 28.6, [[19.5, 72.8], [34.5, 124.8], [43.5, 155.2]]],
+  ['flsunt1', 'bed', 30.5, [[19.5, 35.6], [34.5, 39.5], [43.5, 41.5]]],
+  ['flsunv400', 'hotend', 24.8, [[19.5, 58.7], [34.5, 111.1], [43.5, 142.8]]],
+  ['flsunv400', 'bed', 25.8, [[19.5, 34.6], [43.5, 40.9], [74.5, 46.3], [93.5, 49.4]]],
+] as const)("%s's %s", (id, heater, start, real) => {
+  it('warms as the real one does', () => {
+    const n = new Node2(DELTAS[id][heater].node);
+    n.block = n.temp = n.bodyTemp = start;
+    let t = 0;
+    for (const [at, temp] of real) {
+      n.advance(at - t, 1);
+      t = at;
+      expect(Math.abs(n.temp - temp), `${at} s: ${n.temp.toFixed(1)}, really ${temp}`).toBeLessThan(heater === 'bed' ? 1.5 : 6);
+    }
   });
 });

@@ -8,8 +8,8 @@
 // (py/config/t1-stage-b.cfg, v400-stage-b.cfg), as qemu/hw/arm/kiln_flsun.c
 // has them.
 //
-// Nothing here is measured on a real T1 or V400 yet; what is assumed is
-// said at each number.
+// The heaters are fitted to a real T1 and V400; what is assumed is said at
+// each number.
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
@@ -25,9 +25,17 @@ const num = (name) => { const p = pin(name); return p.port * 16 + p.pin; };
 
 // Klipper's "EPCOS 100K B57560G104F" (klippy/extras/temperature_sensors.cfg)
 const EPCOS = thermistor([[25, 100000], [150, 1641.9], [250, 226.15]]);
-// The hotend: the Creator 5's (thermal.js) with 60 W; the beds rough
-// aluminium ones (about 150 C flat out, a time constant of some 4 minutes)
-const HOTEND = { watts: 60, c1: 5.33, c2: 2.43, coupling: 0.526, loss: 0.189 };
+// The heaters, each fitted to one heat-up, hold and cool-down of a real T1
+// and a real V400 (2026-12-29: nozzles to 200 C, the T1's bed to 45 C, the
+// V400's to 55 C; temperature and PWM twice a second, 20 minutes). The fits
+// are within 1.5 C (rms) on the nozzles and 0.2 C on the beds. Only the
+// ratios are known: the watts are stand-ins, and the rest scales with them.
+// Not in here: the part fan and the plastic melting, which cool a nozzle
+// that prints.
+const T1_HOTEND = { watts: 60, c1: 13.8, c2: 1.39, coupling: 0.184, loss: 0.0485, body: { c: 100, coupling: 0.0447, loss: 0.1 } };
+const T1_BED = { watts: 300, c1: 1043, c2: 1.5, coupling: 3, loss: 0.733, body: { c: 425, coupling: 2.93, loss: 1.25 } };
+const V400_HOTEND = { watts: 60, c1: 11.9, c2: 2.65, coupling: 0.189, loss: 0.041, body: { c: 37.3, coupling: 0.0413, loss: 0.1 } };
+const V400_BED = { watts: 400, c1: 621, c2: 16.4, coupling: 11.3, loss: 2.56, body: { c: 1657, coupling: 21.3, loss: 0.007 } };
 
 export const DELTAS = {
   flsunt1: {
@@ -45,8 +53,8 @@ export const DELTAS = {
     endstops: ['PD4', 'PD14', 'PE10'],
     probe: 'PA3',
     runout: { ...pin('PE7'), present: 0 },
-    hotend: { heater: 'PA5', sensor: 'PA4', pullup: 510, ohms: GENERIC_3950, node: HOTEND },
-    bed: { heater: 'PA2', sensor: 'PA1', pullup: 4700, ohms: GENERIC_3950, node: { watts: 300, c1: 600, c2: 60, coupling: 20, loss: 2.4 } },
+    hotend: { heater: 'PA5', sensor: 'PA4', pullup: 510, ohms: GENERIC_3950, node: T1_HOTEND },
+    bed: { heater: 'PA2', sensor: 'PA1', pullup: 4700, ohms: GENERIC_3950, node: T1_BED },
   },
   flsunv400: {
     ...FLSUN_V400.delta,
@@ -62,8 +70,8 @@ export const DELTAS = {
     endstops: ['PA15', 'PA12', 'PC4'],
     probe: 'PA11',
     runout: { ...pin('PA4'), present: 1 },
-    hotend: { heater: 'PC3', sensor: 'PC1', pullup: 4700, ohms: EPCOS, node: HOTEND },
-    bed: { heater: 'PA0', sensor: 'PC0', pullup: 4700, ohms: EPCOS, node: { watts: 400, c1: 900, c2: 80, coupling: 25, loss: 2.6 } },
+    hotend: { heater: 'PC3', sensor: 'PC1', pullup: 4700, ohms: EPCOS, node: V400_HOTEND },
+    bed: { heater: 'PA0', sensor: 'PC0', pullup: 4700, ohms: EPCOS, node: V400_BED },
   },
 };
 

@@ -56,13 +56,17 @@ export function ntcLevel(tempC) {
 
 /**
  * Two nodes: the heater in a block (c1) that loses heat to the air
- * (loss) and warms the thermistor (c2) through `coupling`.
+ * (loss) and warms the thermistor (c2) through `coupling`. With `body`, a
+ * third: what the block also has to warm (a bed's plate, a hotend's heat
+ * sink), which loses heat of its own.
  */
 export class Node2 {
-  constructor({ watts, c1, c2, coupling, loss }) {
-    Object.assign(this, { watts, c1, c2, coupling, loss });
+  /** @param {{ watts: number, c1: number, c2: number, coupling: number, loss: number, body?: { c: number, coupling: number, loss: number } }} o */
+  constructor({ watts, c1, c2, coupling, loss, body }) {
+    Object.assign(this, { watts, c1, c2, coupling, loss, body });
     this.block = AMBIENT_C;
     this.temp = AMBIENT_C;
+    this.bodyTemp = AMBIENT_C;
   }
   /** `on`: whether it heats, or how much of its power (0 to 1) */
   advance(dt, on) {
@@ -71,7 +75,12 @@ export class Node2 {
     const h = dt / n;
     for (let i = 0; i < n; i++) {
       const flow = this.coupling * (this.block - this.temp);
-      this.block += (h * (p - flow - this.loss * (this.block - AMBIENT_C))) / this.c1;
+      let soak = 0;
+      if (this.body) {
+        soak = this.body.coupling * (this.block - this.bodyTemp);
+        this.bodyTemp += (h * (soak - this.body.loss * (this.bodyTemp - AMBIENT_C))) / this.body.c;
+      }
+      this.block += (h * (p - flow - soak - this.loss * (this.block - AMBIENT_C))) / this.c1;
       this.temp += (h * flow) / this.c2;
     }
   }
