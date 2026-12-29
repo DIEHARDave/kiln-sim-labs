@@ -2116,10 +2116,10 @@ static void motion_steps(int port, uint32_t old_odr)
         a->steps++;
         moved = true;
         /* MSCNT, the driver's place in the sine table: up with the dir
-         * pin high (Klipper checks it against its step count) */
+         * pin low (Klipper checks it against its step count) */
         uint32_t *mscnt = m == MOT_Z ? &tmcu.reg[0x6a]
             : (m == MOT_A ? &tmc_x.reg[0x6a] : &tmc_y.reg[0x6a]);
-        *mscnt = (*mscnt + (dir ? 1 : -1) * (int)(256 / usteps)) & 1023;
+        *mscnt = (*mscnt + (dir ? -1 : 1) * (int)(256 / usteps)) & 1023;
     }
     if (moved) {
         motion_inputs();
@@ -2452,7 +2452,8 @@ static void head_steps(int port, uint32_t old_odr)
         filament_unsent -= um / 1000.0;
     }
     ext_steps++;
-    tmcu.reg[0x6a] = (tmcu.reg[0x6a] + (dir ? 1 : -1) * (int)(256 / usteps)) & 1023;
+    /* MSCNT: up with the dir pin low, as above */
+    tmcu.reg[0x6a] = (tmcu.reg[0x6a] + (dir ? -1 : 1) * (int)(256 / usteps)) & 1023;
     long tens = lround(floor(filament_mm / 10.0));
     if (tens != filament_logged) {
         filament_logged = tens;
