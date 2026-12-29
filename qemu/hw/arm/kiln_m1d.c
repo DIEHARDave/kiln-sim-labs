@@ -2051,8 +2051,10 @@ static void ldc_run(void)
     }
     if (now >= ldc.next) {
         ldc.next += ((now - ldc.next) / period + 1) * period;
-        ldc.data = (uint32_t)lround((ldc.hz + LDC_NOISE_HZ * ldc_noise())
-                                    / LDC_FREF * (1 << 28)) & 0x0fffffff;
+        /* CLOCK_DIVIDERS0: FIN_DIVIDER0, FREF_DIVIDER0 */
+        double fin = MAX(ldc.reg[0x14] >> 12, 1), fref = MAX(ldc.reg[0x14] & 0x3ff, 1);
+        ldc.data = (uint32_t)lround((ldc.hz + LDC_NOISE_HZ * ldc_noise()) / fin
+                                    / (LDC_FREF / fref) * (1 << 28)) & 0x0fffffff;
         ldc.ready = true;
     }
 }

@@ -56,7 +56,11 @@ export class CanBus {
   send(frame, from) {
     this.frames++;
     for (const b of this.boards) if (b !== from && !this.off.has(b.name)) this._put(b, frame);
-    if (!from) return false;
+    return from ? this.toKlippy(frame) : false;
+  }
+
+  /** A frame for klippy's sockets; true: one of them takes it */
+  toKlippy(frame) {
     const id = frame[0] | (frame[1] << 8) | (frame[2] << 16) | (frame[3] << 24);
     let mine = false;
     for (const s of this.sockets) {
