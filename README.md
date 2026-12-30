@@ -576,7 +576,7 @@ publishes (https://github.com/kilnos-labs/klipper-sovol-m1d, GPLv3).
 `src/m1d/` has it built, so a fresh clone and kilnos.org run it as they are.
 To build it again (another revision, or `py/kiln_lockstep.py` changed):
 
-    py/stage.sh && py/m1d/stage_m1d.sh
+    py/m1d/stage_m1d.sh
 
 clones it, builds the boards (docker with Emscripten; `arm-none-eabi-gcc` for
 the real builds' dictionaries) and packs klippy, all into `src/m1d/`.
@@ -619,9 +619,8 @@ gantry, changes nozzles and loads a filament without the page
 (`npm run test:m1d`).
 
 Its touchscreen is upstream HelixScreen, which knows the printer
-(`PRINTER=m1d helix/build.sh`, `PRINTER=m1d py/stage_helix.sh`). On
-kilnos.org it's the sim's own until HelixScreen's release has the M1D's build
-(`helix/README.md`).
+(`PRINTER=m1d helix/build.sh`, `PRINTER=m1d py/stage_helix.sh`; the release
+`helix/RELEASE` names has it built).
 
 Not here: Sovol's own touchscreen program, and its nozzle calibration by
 camera. The bus carries every frame at once and in order: no arbitration, no

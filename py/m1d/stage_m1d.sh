@@ -23,10 +23,8 @@
 #    where it has it (/home/sovol/printer_data/config). Add-ons put on the
 #    printer since are left out: their config is a link to a folder of
 #    their own, so its [include] goes too
-#  - Pyodide's numpy wheel in public/pyodide/, checked against its lock
-#    file, if it isn't there yet
 #
-# usage: py/m1d/stage_m1d.sh [BACKUP [WORK]]    (after py/stage.sh)
+# usage: py/m1d/stage_m1d.sh [BACKUP [WORK]]
 #   BACKUP: the printer's files as a .tar.gz, from
 #           py/m1d/save_m1d.sh sovol@PRINTER
 #           (a backup of its whole disk does too: only the same files are
@@ -165,13 +163,3 @@ python3 "$HERE/m1d_config.py" "$C"
 rm -f "$OUT/klippy.zip"
 (cd "$T" && zip -qr "$OUT/klippy.zip" .)
 ls -la "$OUT"
-
-# Pyodide's numpy, which Sovol's modules import
-PY=$SIM/public/pyodide
-VER=$(jq -r .version "$SIM/node_modules/pyodide/package.json")
-f=$(jq -r '.packages.numpy.file_name' "$PY/pyodide-lock.json")
-if [ ! -f "$PY/$f" ]; then
-    curl -fsSL -o "$T/numpy.whl" "https://cdn.jsdelivr.net/pyodide/v$VER/full/$f"
-    echo "$(jq -r '.packages.numpy.sha256' "$PY/pyodide-lock.json")  $T/numpy.whl" | sha256sum -c --quiet
-    install -m 644 "$T/numpy.whl" "$PY/$f"
-fi
