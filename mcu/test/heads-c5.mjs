@@ -46,7 +46,8 @@ json.dumps(_p.lookup_object('${n}').get_status(_p.get_reactor().monotonic()), de
     nozzles: { xy: TOOL_XY, height: TOOL_DROP },
     /** the bed free for what measures the nozzles */
     clearBed: () => w.setPlate(false),
-    meshWith: '',
+    /** the ways to probe a mesh, as BED_MESH_CALIBRATE takes them */
+    meshWays: [''],
     /** what went wrong in the world so far */
     harm: () => [...w.collisions, ...w.log.filter((l) => /DROPPED/.test(l))],
 

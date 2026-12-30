@@ -42,7 +42,8 @@ export async function start({ log, onResponse }) {
     const [ox, oy, oz] = NOZZLE_OFF[w.head === null ? 0 : w.head + 1];
     return [w.pos.x1 - ox, w.pos.y - oy, w._z(w.pos.x1, w.pos.y) - oz];
   };
-  // Kiln can't measure the nozzles here yet: their real places, as if it had
+  // Their real places, as if they had been measured: Kiln measures the
+  // heights here (the heights test), X/Y not yet
   const knowNozzles = async () => { for (const n of [1, 2, 3, 4, 5, 6]) await p.gcode(`SAVE_VARIABLE VARIABLE=tool_offset_t${n} VALUE="[${NOZZLE_OFF[n]}]"`); };
   await knowNozzles();
   const heater = (n) => (n === 'bed' ? [p.boards.main, 0] : n ? [p.boards.nozzle, n - 1] : [p.boards.t0, 0]);
@@ -61,8 +62,9 @@ export async function start({ log, onResponse }) {
     forget: (n) => p.gcode(`SAVE_VARIABLE VARIABLE=tool_offset_t${n} VALUE=None`),
     plate: () => 0, // the model's plate is flat
     levelFirst: ['QUAD_GANTRY_LEVEL', 'G28 Z'],
-    // (point by point, its mesh height is below where the probe starts)
-    meshWith: 'METHOD=rapid_scan',
+    // (its mesh height, 1.5 mm, is for the scan: point by point, the probe
+    // starts at 3.5 mm)
+    meshWays: ['METHOD=rapid_scan', 'HORIZONTAL_MOVE_Z=5'],
     harm: () => [...hits, ...w.log.filter((l) => /which has its nozzle/.test(l))],
     faults: {
       gone: { on: (n) => w.set({ dock: n, in: false }), off: (n) => { if (!w.docked[n - 1] && w.head !== n - 1) w.set({ dock: n, in: true }); } },

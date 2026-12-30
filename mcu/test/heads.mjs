@@ -20,6 +20,10 @@ import { spawn } from 'node:child_process';
 const PRINTERS = ['c5', 'm1d'];
 const near = (a, b, d = 0.01) => a.every((v, i) => Math.abs(v - b[i]) < d);
 const mm = (a) => a.map((v) => v.toFixed(1)).join(' ');
+// The head at work and its part fan, as the shared code says them; a printer
+// whose Klipper says them elsewhere has its own (p.tool, p.partFan)
+const toolOf = (p) => p.tool?.() ?? p.status('toolchanger').tool_number;
+const partFan = (p) => p.partFan?.() ?? p.status('toolchanger').part_fan;
 // something by hand while a print is paused, the head left somewhere else
 const AWAY = ['G91', 'G1 Z20 F600', 'G90', 'M83'];
 
@@ -41,7 +45,7 @@ const TESTS = {
     await run('G28', true);
     for (const n of [...p.heads, p.heads[0]]) {
       await run(`T${n}`, true);
-      const c = p.status('toolchanger').tool_number;
+      const c = toolOf(p);
       check(p.held() === n && c === n, `T${n}: it is on (T${p.held()}), klippy says T${c}`);
     }
     await run('M400', true);
@@ -85,7 +89,7 @@ const TESTS = {
       const g = p.status('gcode_move'), temp = p.status(p.hotends[n]).temperature;
       check(p.held() === n && Math.abs(temp - 200) < 8, `T${n} prints, at ${temp.toFixed(0)} C`);
       check(near(g.gcode_position, [105 + 10 * i, 110, 5, (i + 1) * 2], 0.001) && g.absolute_extrude, `where the file says: ${mm(g.gcode_position)}`);
-      check(Math.abs(p.status('toolchanger').part_fan - 0.5) < 0.01, `its part fan: ${p.status('toolchanger').part_fan}`);
+      check(Math.abs(partFan(p) - 0.5) < 0.01, `its part fan: ${partFan(p)}`);
     }
     await until(() => t.state() !== 'printing', 600, 'the end');
     check(t.state() === 'complete', `the end: ${t.state()}`);
@@ -162,13 +166,16 @@ const TESTS = {
   /** the mesh has the plate's shape */
   async mesh(t) {
     const { p, run, check } = t;
-    for (const l of ['G28', ...p.levelFirst, `BED_MESH_CALIBRATE PROBE_COUNT=3,3 ALGORITHM=lagrange PROFILE=heads ${p.meshWith}`]) await run(l, true);
-    const m = p.status('bed_mesh'), rows = m.probed_matrix;
-    const at = (axis, i) => m.mesh_min[axis] + ((m.mesh_max[axis] - m.mesh_min[axis]) * i) / 2;
-    const off = rows.flatMap((r, j) => r.map((z, i) => z - p.plate(at(0, i), at(1, j))));
-    const mean = off.reduce((a, b) => a + b, 0) / off.length, worst = Math.max(...off.map((v) => Math.abs(v - mean)));
-    check(off.length === 9 && m.profile_name === 'heads', `3 x 3 points, saved as ${m.profile_name}`);
-    check(worst < 0.05, `the plate's shape within ${worst.toFixed(3)} mm`);
+    for (const l of ['G28', ...p.levelFirst]) await run(l, true);
+    for (const [k, way] of p.meshWays.entries()) {
+      await run(`BED_MESH_CALIBRATE PROBE_COUNT=3,3 ALGORITHM=lagrange PROFILE=heads${k} ${way}`, true);
+      const m = p.status('bed_mesh'), rows = m.probed_matrix;
+      const at = (axis, i) => m.mesh_min[axis] + ((m.mesh_max[axis] - m.mesh_min[axis]) * i) / 2;
+      const off = rows.flatMap((r, j) => r.map((z, i) => z - p.plate(at(0, i), at(1, j))));
+      const mean = off.reduce((a, b) => a + b, 0) / off.length, worst = Math.max(...off.map((v) => Math.abs(v - mean)));
+      check(off.length === 9 && m.profile_name === `heads${k}`, `${way || 'point by point'}: 3 x 3 points, saved as ${m.profile_name}`);
+      check(worst < 0.05, `the plate's shape within ${worst.toFixed(3)} mm`);
+    }
   },
 
   /** the same print three times: each ends, and time never stands still */
@@ -383,7 +390,7 @@ async function failed(t, c) {
   const g = p.status('gcode_move'), temp = p.status(p.hotends[b]).temperature;
   check(p.held() === b && Math.abs(temp - 200) < 8, `with T${p.held()} at ${temp.toFixed(0)} C`);
   check(g.absolute_extrude && near(g.gcode_position, [120, 120, 5, 4], 0.001), `the print's place and modes: ${mm(g.gcode_position)}`);
-  check(Math.abs(p.status('toolchanger').part_fan - 0.5) < 0.01, `its part fan: ${p.status('toolchanger').part_fan}`);
+  check(Math.abs(partFan(p) - 0.5) < 0.01, `its part fan: ${partFan(p)}`);
   await until(() => t.state() !== 'printing', 600, 'the end');
   check(t.state() === 'complete' && p.status('gcode_macro _KILN_CHANGE').tool === -1, `T${a} again and to its end: ${t.state()}`);
 }
