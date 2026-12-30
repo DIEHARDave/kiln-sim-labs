@@ -5,8 +5,9 @@ the test that breaks the simulated printer that way. Seen something new? Add a r
 yet" as its test until there is one. `tests/failuremodes.test.mjs` checks that every test named
 here exists and that every fault the simulator can inject is listed.
 
-Run them: `node --experimental-wasm-jspi mcu/test/faults.mjs [part ...]` (what breaks) and
-`mcu/test/calibrate.mjs [part ...]` (the calibrations and what spoils them).
+Run them: `node --experimental-wasm-jspi mcu/test/faults.mjs [part ...]` (what breaks),
+`mcu/test/calibrate.mjs [part ...]` (the calibrations and what spoils them) and `npm run test:heads`
+(what every printer with several heads must do: the Creator 5 and the Sovol M1D).
 
 **Seen**: *printer* (on a real one), *sim* (found by the simulator first), *expected* (not seen,
 but it will happen). A test name is `file: part`.
@@ -17,11 +18,11 @@ but it will happen). A test name is `file: part`.
 |---|---|---|---|---|
 | The nozzle is out, or not pushed in all the way. On this printer the thermistor is part of the nozzle, so its reading goes too | printer | Shutdown within about 2 s; the message names the tool and says to seat its nozzle | faults: nozzle-out | `nozzleOut` |
 | The same with nothing heating | expected | The same message | faults: nozzle-out-idle | `nozzleOut` |
-| A thermistor's wire breaks while heating | expected | Heaters off within seconds. It looks the same as a missing nozzle, so the message says that | faults: sensor-open | `sensorOpen` |
-| A thermistor reads the air, not the block | expected | "Not heating at expected rate", about 25 s; the nozzle stays under 200 °C | faults: sensor-loose | `sensorLoose` |
-| A hotend's heater is dead | expected | "Not heating at expected rate", about 25 s | faults: heater-dead | `heaterDead` |
-| The bed's heater is dead | expected | The same, about 65 s | faults: bed-dead | `heaterDead` |
-| A hotend's heater switch is stuck on | expected | Shutdown at `max_temp` (330 °C), then the hotends' supply goes off and it cools. From 200 °C that takes about 40 s. Klipper's own behavior, kept as it is | faults: heater-stuck | `heaterStuck` |
+| A thermistor's wire breaks while heating | expected | Heaters off within seconds. It looks the same as a missing nozzle, so the message says that | heads: sensor-open | `sensorOpen` |
+| A thermistor reads the air, not the block | expected | "Not heating at expected rate", about 25 s; the nozzle stays under 200 °C | heads: sensor-loose | `sensorLoose` |
+| A hotend's heater is dead | expected | "Not heating at expected rate", about 25 s | heads: heater-dead | `heaterDead` |
+| The bed's heater is dead | expected | The same, about 65 s | heads: bed-dead | `heaterDead` |
+| A hotend's heater switch is stuck on | expected | Shutdown at `max_temp` (330 °C), then the hotends' supply goes off and it cools. From 200 °C that takes about 40 s. Klipper's own behavior, kept as it is | heads: heater-stuck | `heaterStuck` |
 
 ## Creator 5: tools and carriage
 
@@ -35,6 +36,22 @@ but it will happen). A test name is `file: part`.
 | A tool sits loose in the lock (lines beside where they should be) | printer | A firmer grip; X/Y repeats | none yet | |
 | The head comes too close to a docked tool's lever | printer | The path is refused | none yet | |
 | A tool falls off during a print | expected | The print pauses | none yet | |
+
+## Printers with several heads: a change that fails in a print
+
+On the Creator 5 and the Sovol M1D (stock Klipper with Kiln's shared code, simulator only).
+
+| What breaks | Seen | What should happen | Test | Fault |
+|---|---|---|---|---|
+| The head isn't held | expected | The print pauses, the nozzles go off, the bed stays warm; put right, RESUME changes and goes on | heads: resume-not-held | `noGrip` |
+| The next head is gone | expected | The same | heads: resume-gone | `missing` |
+| Somebody changes heads by hand before RESUME | expected | RESUME still goes on with the print's head, place and modes | heads: resume-by-hand | `noGrip` |
+| The same with another head hot | expected | The same | heads: resume-by-hand-hot | `missing` |
+| RESUME while it is still broken | expected | An error, the print stays paused, the bed warm | heads: resume-still-broken | `noGrip` |
+| Paused, another head picked up by hand, RESUME | sim | RESUME refuses until the print's head is back; never on with the wrong one | heads: pause-by-hand | |
+| A head whose nozzle height was never measured | sim | It isn't let near the bed | heads: unknown-height | |
+| A move below the bed, or Z homed again with another head on | sim | Refused, or Z still right | heads: nozzle-over-bed | |
+| The print is canceled instead | expected | No head moves (it may be in a dock) | heads: cancel | `noGrip` |
 
 ## Creator 5: calibration
 
@@ -72,7 +89,7 @@ but it will happen). A test name is `file: part`.
 | What breaks | Seen | What should happen | Test | Fault |
 |---|---|---|---|---|
 | The power goes off in a print | printer | The print can go on, without homing into the part | none yet | |
-| A wait shorter than the simulator's clock can resolve | sim | The printer's time goes on (simulator only): whole prints, one after another | prints: (three prints, also `ad5x`) | |
+| A wait shorter than the simulator's clock can resolve | sim | The printer's time goes on (simulator only): whole prints, one after another | prints: (three prints, the AD5X) | |
 
 ## Open
 

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What Kiln does when the Creator 5 breaks: each part is a failure from
 // docs/failure-modes.md, on the simulated printer (world.js, thermal.js
-// faults). usage: node --experimental-wasm-jspi mcu/test/faults.mjs [part ...]
+// faults). What other printers with several heads do too is in heads.mjs.
+// usage: node --experimental-wasm-jspi mcu/test/faults.mjs [part ...]
 //
 // Copyright (C) 2026  Hunter Laux
 
 import { startPrinter } from './c5printer.mjs';
 
-const PARTS = ['nozzle-out', 'nozzle-out-idle', 'missing-tool', 'no-grip', 'heater-dead', 'heater-stuck', 'sensor-open', 'sensor-loose', 'bed-dead', 'filament-stuck', 'filament-runout', 'hands', 'filament-change'];
+const PARTS = ['nozzle-out', 'nozzle-out-idle', 'missing-tool', 'no-grip', 'filament-stuck', 'filament-runout', 'hands', 'filament-change'];
 const what = process.argv.slice(2);
 if (!what.length) {
   // each in a process of its own: one Python to a process
@@ -77,29 +78,6 @@ if (part === 'filament-change') {
   const l = error(await p.do('LOAD_FILAMENT T=1', 400));
   check(!l && f.out > 60, `LOAD_FILAMENT: ${f.out.toFixed(0)} mm out ${l}`);
   check(f.old < 0.05, `the old color is gone: ${(f.old * 100).toFixed(1)} % left`);
-}
-if (['heater-dead', 'heater-stuck', 'sensor-open', 'sensor-loose', 'bed-dead'].includes(part)) {
-  const p = await printer();
-  const f = p.world.faults;
-  const off = () => said.some((l) => /Klipper state: Shutdown/.test(l));
-  if (part === 'heater-dead') f.heaterDead = [0];
-  if (part === 'sensor-loose') f.sensorLoose = [0];
-  if (part === 'bed-dead') f.heaterDead = ['bed'];
-  p.host.gcode(part === 'bed-dead' ? 'M140 S60' : 'KILN_TOOL_TEMP T=0 S=200');
-  if (part === 'heater-stuck' || part === 'sensor-open') {
-    await p.wait(60);
-    check(Math.abs(hot(p, 0) - 200) < 10, `it was at ${hot(p, 0).toFixed(0)} C first`);
-    if (part === 'heater-stuck') f.heaterStuck = [0]; else f.sensorOpen = [0];
-  }
-  let top = 0;
-  const t0 = p.now();
-  while (p.now() < t0 + 400 && !off()) { await p.wait(1); top = Math.max(top, hot(p, 0)); }
-  await p.wait(2);
-  check(off(), `Klipper stops the printer after ${(p.now() - t0).toFixed(0)} s: ${reason.slice(0, 160)}`);
-  if (part !== 'bed-dead') {
-    for (let i = 0; i < 60; i++) { await p.wait(1); top = Math.max(top, hot(p, 0)); }
-    check(hot(p, 0) < top - 10 || top < 60, `the nozzle got to ${top.toFixed(0)} C, a minute later ${hot(p, 0).toFixed(0)} C and falling`);
-  }
 }
 if (part === 'nozzle-out' || part === 'nozzle-out-idle') {
   const n = part === 'nozzle-out' ? 0 : 2;

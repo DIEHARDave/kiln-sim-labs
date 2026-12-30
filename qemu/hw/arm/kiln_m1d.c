@@ -82,10 +82,17 @@
 
 #define EV_POSITION     20      /* index the motor, value its position (float, mm) */
 #define EV_AIR          21      /* the chamber's air (float, C) */
+#define EV_HEAT         22      /* index a heater: its thermistor's side, whatever the thermistor says (float, C) */
 /* IN_VALUE units */
 #define IV_MOTOR        0       /* index a motor: move it by hand to value (float, mm) */
 #define IV_EDDY         1       /* the eddy coil's frequency (float, Hz) */
 #define IV_AMBIENT      2       /* the room (float, C) */
+#define IV_FAULT        3       /* index a heater, value its faults (FAULT_*) */
+
+#define FAULT_DEAD      1       /* the heater gets no current */
+#define FAULT_STUCK     2       /* its switch stays on, whatever the pin says */
+#define FAULT_OPEN      4       /* the thermistor's wire is broken */
+#define FAULT_LOOSE     8       /* the thermistor is out of its block: in the air */
 
 /****************************************************************
  * The boards
@@ -1528,6 +1535,7 @@ static const MemoryRegionOps iwdg_ops = {
 typedef struct {
     double block, temp;
     double c[3];                /* Steinhart-Hart */
+    uint32_t faults;            /* FAULT_*; a reset doesn't mend them */
 } HeaterState;
 static HeaterState heater[MAX_HEATERS];
 static int64_t heaters_at;
@@ -1557,9 +1565,12 @@ static void ntc_fit(HeaterState *h, const NtcDef *n)
 
 static uint32_t ntc_adc(const HeaterState *h, const NtcDef *n)
 {
+    if (h->faults & FAULT_OPEN) {
+        return 4095;
+    }
     /* the resistance at this temperature, by bisection on ln R (near the
      * table: further out the bed's curve turns back) */
-    double want = 1.0 / (h->temp + 273.15);
+    double want = 1.0 / ((h->faults & FAULT_LOOSE ? ambient : h->temp) + 273.15);
     double lo = log(n->r[2]) - 1.5, hi = log(n->r[0]) + 1.0;
     for (int i = 0; i < 40; i++) {
         double x = (lo + hi) / 2;
@@ -1591,6 +1602,12 @@ static void heaters_advance(void)
             continue;
         }
         double p = pin_driven(d->heater) && pin_high(d->heater) ? d->power : 0.0;
+        if (h->faults & FAULT_STUCK) {
+            p = d->power;
+        }
+        if (h->faults & FAULT_DEAD) {
+            p = 0.0;
+        }
         for (int i = 0; i < n; i++) {
             double flow = d->g * (h->block - h->temp);
             h->block += h1 * (p - flow - d->loss * (h->block - ambient)) / d->c_block;
@@ -1615,6 +1632,25 @@ static void air_publish(void *opaque)
         told = t;
     }
     timer_mod(air_timer, now_ns() + NANOSECONDS_PER_SECOND);
+}
+
+/* What each heater's block has really reached, for the host */
+static QEMUTimer *heat_timer;
+
+static void heat_publish(void *opaque)
+{
+    static float told[MAX_HEATERS];
+    heaters_advance();
+    for (int k = 0; k < board->nheaters; k++) {
+        float t = heater[k].temp;
+        if (fabsf(t - told[k]) >= 0.5f) {
+            uint32_t v;
+            memcpy(&v, &t, 4);
+            kiln_event(EV_HEAT, 0, k, v);
+            told[k] = t;
+        }
+    }
+    timer_mod(heat_timer, now_ns() + NANOSECONDS_PER_SECOND);
 }
 
 static uint32_t analog_now(uint8_t pin)
@@ -2329,6 +2365,9 @@ static void host_value(int unit, int index, uint32_t value)
     } else if (unit == IV_AMBIENT) {
         heaters_advance();
         ambient = f;
+    } else if (unit == IV_FAULT && index < board->nheaters) {
+        heaters_advance();
+        heater[index].faults = value;
     }
 }
 
@@ -2451,6 +2490,10 @@ static void m1d_init(MachineState *machine, const M1dBoard *b)
             gpio[PORT(d->heater)].watched |= BIT_OF(d->heater);
             gpio[PORT(d->heater)].quiet |= BIT_OF(d->heater);
         }
+    }
+    if (b->nheaters) {
+        heat_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, heat_publish, NULL);
+        timer_mod(heat_timer, NANOSECONDS_PER_SECOND);
     }
     if (b->air) {
         air_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, air_publish, NULL);

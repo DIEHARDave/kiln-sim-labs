@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Whole prints, one after another, watched for the printer's clock standing
-// still: a small square with PRINT_START and PRINT_END, on the Creator 5 or
-// (ad5x) the AD5X. usage: node --experimental-wasm-jspi mcu/test/prints.mjs [ad5x]
+// still: a small square with PRINT_START and PRINT_END, on the AD5X (the
+// printers with several heads: heads.mjs, prints-in-a-row).
+// usage: node --experimental-wasm-jspi mcu/test/prints.mjs
 //
 // Copyright (C) 2026  Hunter Laux
 
-const ad5x = process.argv.includes('ad5x');
-const { startPrinter } = await import(ad5x ? './ad5xprinter.mjs' : './c5printer.mjs');
+import { startPrinter } from './ad5xprinter.mjs';
+
 const FOLDER = '/home/klipper/printer_data/gcodes', PRINTS = 3, STUCK_S = 20;
 
 function square(cx, cy) {

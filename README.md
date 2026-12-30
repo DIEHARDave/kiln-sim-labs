@@ -653,6 +653,24 @@ carriage, homed and parked out of T0's way; the feeder isn't in it.
 It can't show how a GD32 differs from the STM32 the boards are emulated as,
 the boot loaders and the flashing, or the CAN bus's errors.
 
+### The same tests on every printer with several heads
+
+`mcu/test/heads.mjs` runs one set of tests on each printer that uses Kiln's
+shared code for several heads: changes by hand, moves into the docks refused,
+prints, a change that fails in a print, then `RESUME` or a cancel, heaters and
+sensors that fail, an emergency stop, homing and the mesh, and above all that
+no nozzle gets below the bed. What a printer has of its own is in `heads-c5.mjs` and
+`heads-m1d.mjs`; another one needs a file like these. How a printer finds
+its nozzles' places (a bowl, a camera, a switch) is in Kiln OS's description
+of it, which picks the test; a way with no test yet is listed as a gap.
+
+    KILN=<Kiln OS checkout> py/stage_kiln.sh        # Creator 5
+    KILN=<Kiln OS checkout> py/m1d/stage_kiln.sh    # M1D, on its QEMU boards
+    npm run test:heads                              # all; or: -- m1d docks
+
+The checkout needs `klipper/common/kiln-multihead.cfg` and, for the M1D,
+`docs/multihead/m1d`.
+
 ### The Snapmaker U1
 
 The U1 (`?engine=emulated&printer=u1`) runs in the tab: its main board
