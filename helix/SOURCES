@@ -2,8 +2,8 @@
 HELIX_REPO=https://github.com/prestonbrown/helixscreen.git
 HELIX_COMMIT=8d81c725831507aa4f5c40be29a9a5343d570d82
 HELIX_VERSION=v1.2.0-beta.1            # Kiln OS's HELIXSCREEN_VERSION
-KILN_REPO=https://github.com/jolting/kiln-os.git
-KILN_REV=7c4e6fd5                      # creator5-next (PR #125): its helixscreen patches
+# Kiln OS's HelixScreen patches: the release in kiln/RELEASE (KILN_REPO, KILN_REV)
+. "$(dirname "${BASH_SOURCE[0]}")/../kiln/RELEASE"
 # The Sovol M1D: upstream only, the first version that reads its feeder
 HELIX_COMMIT_M1D=d52903f1c8edb72955f3452a417e33191255a1c2
 HELIX_VERSION_M1D=v1.2.0-beta.5

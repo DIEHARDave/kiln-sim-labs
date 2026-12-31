@@ -1,0 +1,13 @@
+# The Creator 5's tool change tests (npm run test:heads) that fail with Kiln OS's
+# releases: what they test isn't in one yet, or nothing can be done about it.
+# kiln/heads.sh fails on any other, and says which of these pass now: take
+# those out.
+c5 print
+c5 pause-by-hand
+c5 heater-stuck
+c5 resume-not-held
+c5 resume-gone
+c5 resume-by-hand
+c5 resume-by-hand-hot
+c5 resume-still-broken
+c5 cancel

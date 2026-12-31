@@ -50,6 +50,8 @@ case " ${BOARDS[*]} " in
         KLIPPER=${M1D:?the folder py/m1d/stage_m1d.sh made}/klipper ;;
     *) # The real boards' dictionaries from the same Klipper revision as the tree
         DICTS=$KILN/firmware/builds/creator5/$(git -C "$KLIPPER" describe --tags --always)
+        # not built here: the ones Kiln keeps of what its printers run
+        [ -d "$DICTS" ] || DICTS=$KILN/klipper/mcu-dicts/creator5/$(cat "$KILN/klipper/mcu-dicts/FLASHED_CREATOR5" 2>/dev/null || echo none)
         [ -d "$DICTS" ] || { echo "no real build for $(basename "$DICTS") in $(dirname "$DICTS")" >&2; exit 1; } ;;
 esac
 declare -A KCONF=([main]=creator5-mainboard-stageb [eboard]=creator5-eboard [heater]=creator5-heaterboard [level]=creator5-levelboard [adxl]=flsunv400-adxl [flsun-main]=flsun-main

@@ -1,0 +1,200 @@
+# The simulator follows Kiln OS's releases: once a day, when there is a newer
+# one than kiln/RELEASE names, everything of Kiln's here is built from it
+# (kiln/update.sh, kiln/helix.sh), tested, and offered as a pull request to
+# development. Merging it puts it on kilnos.org/sim-next/ at the site's next
+# build. Nothing here publishes anything or touches master.
+#
+# By hand (Actions > Follow Kiln OS > Run workflow) for any tag or commit.
+# Needs Settings > Actions > General > "Allow GitHub Actions to create and
+# approve pull requests"; without it the branch is pushed, and the run's
+# summary has the link to open the pull request.
+name: Follow Kiln OS
+
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Kiln OS tag or commit (empty = its newest release, test releases too)
+        default: ''
+      dry_run:
+        description: Build and test only, no branch and no pull request
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kiln-release
+  cancel-in-progress: false
+
+env:
+  KILN: kilnos-labs/kiln-os
+  BASE: development
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.look.outputs.ref }}
+      go: ${{ steps.look.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASKED: ${{ inputs.ref }}
+        run: |
+          ref=$ASKED
+          [ -n "$ref" ] || ref=$(gh release list -R "$KILN" -L 30 --exclude-drafts --json tagName,publishedAt -q 'sort_by(.publishedAt) | last | .tagName')
+          # it goes into file names, a branch name and a commit message
+          [[ $ref =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || { echo "not a tag or commit: $ref"; exit 1; }
+          . kiln/RELEASE
+          go=true
+          if [ -z "$ASKED" ]; then
+            if [ "$KILN_TAG" = "$ref" ]; then go=false; why="the simulator is on it"; fi
+            # offered before and left or closed: not again every day
+            if [ -n "$(git ls-remote origin "refs/heads/kiln-$ref")" ]; then go=false; why="its branch kiln-$ref is there"; fi
+            # a release from before this workflow's needs (kiln/update.sh)
+            if ! gh api "repos/$KILN/contents/klipper/mcu-dicts/FLASHED_CREATOR5?ref=$ref" --silent 2>/dev/null; then
+              go=false; why="it is too old (no klipper/mcu-dicts/FLASHED_CREATOR5)"
+            fi
+          fi
+          echo "Newest or asked for: **$ref**${why:+: nothing to do, $why}" >> "$GITHUB_STEP_SUMMARY"
+          { echo "ref=$ref"; echo "go=$go"; } >> "$GITHUB_OUTPUT"
+
+  # klippy, the boards, the motor simulation, and the simulator's tests on them
+  klipper:
+    needs: look
+    if: needs.look.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Emscripten
+        run: |
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install "$(cat helix/EMSDK_VERSION)" > /dev/null
+          ~/emsdk/emsdk activate "$(cat helix/EMSDK_VERSION)" > /dev/null
+      - name: Build Kiln's parts
+        env:
+          REF: ${{ needs.look.outputs.ref }}
+        run: |
+          sudo apt-get install -y -q cpio zip libncurses-dev > /dev/null
+          source ~/emsdk/emsdk_env.sh
+          git config --global user.name kiln-sim
+          git config --global user.email kiln-sim@localhost
+          kiln/update.sh "$REF"
+      - run: npm ci
+      - name: Tests
+        run: |
+          npm test
+          npm run test:py
+          npm run test:mcu
+          npm run test:ad5x
+          npm run test:flsun
+      - name: Tool change tests, against the known failures
+        run: kiln/heads.sh
+      - run: git diff --binary > kiln.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: klipper
+          path: kiln.patch
+          retention-days: 7
+
+  helix:
+    needs: [look, klipper]
+    strategy:
+      matrix:
+        printer: [creator5, ad5x]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: klipper
+      - run: git apply kiln.patch && rm kiln.patch
+      - name: Emscripten
+        run: |
+          git clone -q --depth 1 https://github.com/emscripten-core/emsdk ~/emsdk
+          ~/emsdk/emsdk install "$(cat helix/EMSDK_VERSION)" > /dev/null
+          ~/emsdk/emsdk activate "$(cat helix/EMSDK_VERSION)" > /dev/null
+      - name: HelixScreen
+        env:
+          PRINTER: ${{ matrix.printer }}
+          EMSDK: /home/runner/emsdk
+        run: JOBS=$(nproc) kiln/helix.sh "$PRINTER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helix-${{ matrix.printer }}
+          path: public/helix
+          retention-days: 7
+
+  # The only job that may write to the repository. It runs nothing that was
+  # built or fetched above: it packs files and opens the pull request
+  offer:
+    needs: [look, klipper, helix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: klipper
+          path: ${{ runner.temp }}/klipper
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: helix-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/helix
+      - name: Branch, HelixScreen's files, pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ needs.look.outputs.ref }}
+          DRY: ${{ inputs.dry_run }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          git apply "$RUNNER_TEMP/klipper/kiln.patch"
+          H=$RUNNER_TEMP/helix
+          # the Sovol M1D's screen isn't Kiln's: from the release in use
+          gh release download "$(cat helix/RELEASE)" -D "$H" -p '*m1d*'
+          NEW=helixscreen-wasm-kiln-$REF
+          echo "$NEW" > helix/RELEASE
+          (cd "$H" && LC_ALL=C sha256sum *) > helix/SHA256SUMS
+          git status --short
+          if [ "$DRY" = true ]; then echo "Dry run: built and tested, nothing offered" >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b "kiln-$REF"
+          git add -A
+          git commit -q -m "Kiln OS $REF"
+          git push -q origin "kiln-$REF"
+          gh release create "$NEW" "$H"/* --prerelease --target "kiln-$REF" \
+            --title "HelixScreen for the simulator, Kiln OS $REF" --notes-file helix/README.md
+          cat > "$RUNNER_TEMP/body.md" <<TXT
+          Everything of Kiln OS in the simulator, built from [Kiln OS $REF](https://github.com/$KILN/tree/$REF): Klipper and its configs, the boards' firmware, the motor simulation and HelixScreen for the Creator 5 and the AD5X.
+
+          The simulator's tests pass ([the run]($RUN)). The Sovol M1D's files and the FLSun printers' boards aren't in a Kiln OS release and are unchanged.
+
+          Before merging, try it: check out this branch, \`gh release download $NEW -R $GITHUB_REPOSITORY -D public/helix\`, \`npm ci\`, \`npm run dev\`. Merging puts it on kilnos.org/sim-next/ at the site's next build.
+          TXT
+          sed -i 's/^ *//' "$RUNNER_TEMP/body.md"
+          gh pr create --base "$BASE" --head "kiln-$REF" --title "Kiln OS $REF" --body-file "$RUNNER_TEMP/body.md" ||
+            echo "The branch is pushed, but Actions may not open pull requests here. Open it: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...kiln-$REF" >> "$GITHUB_STEP_SUMMARY"

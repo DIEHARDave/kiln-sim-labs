@@ -15,7 +15,7 @@ HelixScreen is GPLv3. The build comes from these public sources (`SOURCES`):
    version Kiln OS pins (`HELIX_VERSION`);
 2. Kiln OS's HelixScreen patches for the printer's image
    (`buildroot/patches/shared/helixscreen`, then `creator5/helixscreen` or
-   `ad5x/helixscreen`, at `KILN_REV`);
+   `ad5x/helixscreen`, at the release `../kiln/RELEASE` names);
 3. the browser port in `patches/` (this folder):
    - `wasm/`: the Emscripten build (threads, JSPI, SDL on a canvas), the
      runtime file pack, a test page;
@@ -32,6 +32,9 @@ feeder, without 2; `patches/m1d/` has what the port needs changed there.
 `EMSDK_VERSION`.
 
 ## Release
+
+For the Creator 5 and the AD5X `.github/workflows/kiln-release.yml` does this for every Kiln OS
+release, with the rest of Kiln's parts (kiln/README.md). By hand:
 
 The built files are not in git. They're attached to a release of this
 repository, named in `RELEASE`; the kilnos.org build downloads that release
