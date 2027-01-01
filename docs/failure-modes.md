@@ -59,6 +59,7 @@ On the Creator 5 and the Sovol M1D (stock Klipper with Kiln's shared code, simul
 |---|---|---|---|---|
 | The build plate is still on for the bowl | expected | The pin meets it and the run stops | calibrate: bowl | |
 | Filament on a nozzle's tip | printer | That tool reads too long by as much; the page asks for clean nozzles | calibrate: dirty | `dirty` |
+| Plastic on a nozzle's side, sometimes too small to see | printer | The bowl's rim touches are off a circle: that tool is refused; Kiln OS v1.3.1 offers to clean it and go on. With plastic on the tip too, the height gives it away first | calibrate: smear | `side`; with `dirty`, on the page: Toolheads, Make the nozzle dirty |
 | The bowl's sensor hasn't settled after a firm touch | sim | The next touch waits up to 8 s | calibrate: guided | |
 | Loose belts | printer | The input shaper finds a clearly lower frequency | calibrate: belts | `belts` |
 | The ripple calibration refuses the motors as shipped | sim | It runs, below the speed the loop closes at | calibrate: ripple | |

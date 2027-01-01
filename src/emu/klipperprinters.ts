@@ -73,7 +73,7 @@ export interface World {
   hands?(): Hands;
 }
 /** What a hand does with a toolhead */
-export type HandAction = 'take' | 'back' | 'wipe' | 'out' | 'in' | 'cut' | 'pull' | 'feed';
+export type HandAction = 'take' | 'back' | 'wipe' | 'smear' | 'out' | 'in' | 'cut' | 'pull' | 'feed';
 export interface Spool { color: number; type: string }
 export interface Hands {
   inHand: number[]; nozzleOut: number[]; dirty: number[]; temps: number[]; note: string;

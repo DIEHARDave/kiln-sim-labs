@@ -49,11 +49,11 @@ if (part === 'hands') {
   check(w.hand('take', 1), 'T1 off its dock');
   await p.do('G28');
   check(/T1/.test(await dock(1)), 'the printer notices that T1 is gone');
-  w.faults.dirty = [0, 0.15, 0, 0];
+  check(w.hand('smear', 1) && w.hands().dirty[1] > 0 && !w.hands().dirty[0], 'its nozzle is made dirty');
   check(!w.hand('wipe', 1) && /hard/.test(w.handNote), `cold, the plastic stays: ${w.handNote}`);
   p.host.gcode('KILN_TOOL_TEMP T=1 S=220');
   await p.wait(60);
-  check(hot(p, 1) > 200 && w.hand('wipe', 1) && !w.faults.dirty[1], `it heats in the hand (${hot(p, 1).toFixed(0)} C) and is wiped`);
+  check(hot(p, 1) > 200 && w.hand('wipe', 1) && !w.hands().dirty[1] && !w.faults.side[1], `it heats in the hand (${hot(p, 1).toFixed(0)} C) and is wiped`);
   await p.do('KILN_TOOL_TEMP T=1 S=0');
   check(w.hand('back', 1) && !w.hands().inHand.length, 'back in its dock');
   await p.do('G28');

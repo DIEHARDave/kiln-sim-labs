@@ -7,9 +7,9 @@
 // Copyright (C) 2026  Hunter Laux
 
 import { startPrinter } from './c5printer.mjs';
-import { BOWL, TOOL_DROP } from '../../src/emu/c5sense.js';
+import { BOWL, TOOL_DROP, TOOL_XY } from '../../src/emu/c5sense.js';
 
-const PARTS = ['bowl', 'dirty', 'carriage', 'guided', 'moved', 'shaper', 'belts', 'ripple'];
+const PARTS = ['bowl', 'dirty', 'carriage', 'guided', 'smear', 'moved', 'shaper', 'belts', 'ripple'];
 const what = process.argv.slice(2);
 if (!what.length) {
   // each in a process of its own: one Python to a process
@@ -68,7 +68,7 @@ if (wants('carriage')) {
 }
 // The guided run (KILN_NOZZLE_BOWL), its first answer each time but where
 // `answers` has another; the plate off and on when it asks
-async function guided({ p, said }, answers = {}) {
+async function guided({ p, said }, answers = {}, hands = () => {}) {
   let at = said.length;
   const asked = [];
   p.host.gcode('KILN_NOZZLE_BOWL');
@@ -81,6 +81,7 @@ async function guided({ p, said }, answers = {}) {
     at = said.length;
     asked.push(q[1]);
     if (/^Build plate o/.test(q[1])) p.world.setPlate(/on$/.test(q[1]));
+    hands(q[1]);
     const own = Object.keys(answers).find((k) => q[1].includes(k));
     p.host.gcode(own ? `SETUP_WIZARD_STEP ACTION=answer ANSWER=${answers[own]}` : q[0].match(/prompt_button [^|]*\|([^|\n]*)/)[1]);
   }
@@ -89,6 +90,27 @@ async function guided({ p, said }, answers = {}) {
 if (wants('guided')) {
   const { asked, end } = await guided(await printer(), { 'nozzles clean': 'ok' });
   check(/done/.test(end) && !asked.some((q) => /dock|line up|in the way/.test(q)), `the guided run, the carriage where it was: ${asked.length} questions, none about the docks (${asked.join('; ')}): ${end}`);
+}
+// The page's Make the nozzle dirty on T2, then the guided run: its height
+// gives it away, and wiped as the run asks it measures right
+if (wants('smear')) {
+  const pr = await printer(), { p } = pr;
+  p.world.hand('smear', 2);
+  const from = pr.said.length;
+  const { asked, end } = await guided(pr, { 'nozzles clean': 'ok' }, (q) => {
+    for (const [re, act] of [[/^T(\d): clean its nozzle/, 'take'], [/^Wipe T(\d)/, 'wipe'], [/^Put T(\d) back/, 'back']]) {
+      const m = re.exec(q);
+      if (m) p.world.hand(act, +m[1]);
+    }
+  });
+  const said = [...new Set(pr.said.slice(from))].join('\n');
+  if (process.env.SAID) console.log(said);
+  check(/T2 changed a lot/.test(said) && asked.some((q) => /^Wipe T2/.test(q)), `T2's plastic is noticed and wiped off (${asked.join('; ')})`);
+  check(/done.*X\/Y saved/.test(end) && !p.world.hands().dirty.some(Boolean), `the run ends, every nozzle clean: ${end}`);
+  const h = [...end.matchAll(/T(\d) ([\d.]+)/g)].map((m) => +m[2]), off = h.map((v, n) => v - TOOL_DROP[n]);
+  check(h.length === 4 && off.every((v) => near(v, off[0], 0.05)), `the heights agree: ${off.map((v) => v.toFixed(3))} mm from the nozzles' own`);
+  const x = [...(said.match(/X\/Y saved: (.*)/)?.[1] ?? '').matchAll(/T(\d) X ([-+.\d]+) Y ([-+.\d]+)/g)].map((m) => [+m[2], +m[3]]);
+  check(x.length === 4 && x.every(([a, b], n) => near(a, TOOL_XY[n][0], 0.05) && near(b, TOOL_XY[n][1], 0.05)), `X and Y right: ${JSON.stringify(x)}`);
 }
 if (wants('moved')) {
   const { asked, end } = await guided(await printer({ carriage: [0.4, -0.2] }), { 'nozzles clean': 'ok' });

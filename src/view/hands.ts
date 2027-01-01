@@ -1,5 +1,5 @@
 // Somebody's hands on the Creator 5's toolheads: click one in its dock (or
-// the Toolheads button) to take it off, wipe its nozzle while it is hot,
+// the Toolheads button) to take it off, make its nozzle dirty, wipe it while it is hot,
 // pull the nozzle out, put it back; change its filament with the lever on its
 // side: cut, pull out, push the new one in. What the printer notices of it are its
 // own switches and sensors (src/emu/world.js hand()).
@@ -33,12 +33,15 @@ export interface HandsOptions {
 export function offer(s: State, i: number, onCarriage: number): { text: string; actions: [HandAction, string][] } {
   const c = Math.round(s.temps[i] ?? 25);
   const hot = c >= HOT_C ? `, nozzle ${c} °C` : '';
-  if (onCarriage === i) return { text: `T${i} is on the carriage${hot}. The printer puts it back itself.`, actions: [] };
   const out = s.nozzleOut.includes(i);
   const tip = out ? 'Its nozzle is out.' : s.dirty[i] ? 'Plastic sticks to the nozzle.' : 'The nozzle is clean.';
-  if (!s.inHand.includes(i)) return { text: `T${i} is in its dock${hot}. ${tip}`, actions: [['take', 'Take it off the dock']] };
+  // a fault to try the calibration with: plastic as a print leaves it
+  const smear: [HandAction, string][] = out || s.dirty[i] ? [] : [['smear', 'Make the nozzle dirty']];
+  if (onCarriage === i) return { text: `T${i} is on the carriage${hot}. The printer puts it back itself. ${tip}`, actions: smear };
+  if (!s.inHand.includes(i)) return { text: `T${i} is in its dock${hot}. ${tip}`, actions: [['take', 'Take it off the dock'], ...smear] };
   const actions: [HandAction, string][] = [];
   if (!out && s.dirty[i]) actions.push(['wipe', 'Wipe the nozzle']);
+  actions.push(...smear);
   actions.push(out ? ['in', 'Push the nozzle in'] : ['out', 'Pull the nozzle out']);
   actions.push(['back', 'Put it back']);
   return { text: `T${i} is in your hand${hot}. ${tip}`, actions };

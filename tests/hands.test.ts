@@ -9,15 +9,18 @@ const can = (o: { text: string; actions: [string, string][] }) => o.actions.map(
 
 describe('hands on a toolhead', () => {
   it('in its dock: it can be taken off', () => {
-    expect(can(offer(s, 1, -1))).toEqual(['take']);
+    expect(can(offer(s, 1, -1))).toEqual(['take', 'smear']);
     expect(offer(s, 1, -1).text).toBe('T1 is in its dock. The nozzle is clean.');
   });
-  it('on the carriage: hands off', () => expect(can(offer(s, 1, 1))).toEqual([]));
+  it('on the carriage: only its nozzle can get dirty', () => {
+    expect(can(offer(s, 1, 1))).toEqual(['smear']);
+    expect(offer({ ...s, dirty: [0, 0.15, 0, 0] }, 1, 1)).toEqual({ text: 'T1 is on the carriage. The printer puts it back itself. Plastic sticks to the nozzle.', actions: [] });
+  });
   it('in the hand: wiped when dirty, the nozzle out, back', () => {
     const h = { ...s, inHand: [1], dirty: [0, 0.15, 0, 0], temps: [25, 219.6, 25, 25] };
     expect(can(offer(h, 1, -1))).toEqual(['wipe', 'out', 'back']);
     expect(offer(h, 1, -1).text).toBe('T1 is in your hand, nozzle 220 °C. Plastic sticks to the nozzle.');
-    expect(can(offer({ ...h, dirty: [0, 0, 0, 0] }, 1, -1))).toEqual(['out', 'back']);
+    expect(can(offer({ ...h, dirty: [0, 0, 0, 0] }, 1, -1))).toEqual(['smear', 'out', 'back']);
     expect(can(offer({ ...h, nozzleOut: [1] }, 1, -1))).toEqual(['in', 'back']);
   });
 });
