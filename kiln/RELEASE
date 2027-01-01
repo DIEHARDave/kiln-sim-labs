@@ -2,8 +2,6 @@
 # klippy and configs (src/kiln/), the boards (src/mcu/wasm/), the motor
 # simulation (src/motor/wasm/) and HelixScreen (helix/). kiln/update.sh
 # writes this file; .github/workflows/kiln-release.yml runs it.
-# Until its first run: HelixScreen and klippy are from this commit, the
-# boards from others (src/mcu/wasm/BUILD.txt).
-KILN_REPO=https://github.com/jolting/kiln-os.git
-KILN_TAG=none
-KILN_REV=7c4e6fd5
+KILN_REPO=https://github.com/kilnos-labs/kiln-os.git
+KILN_TAG=v1.3.1
+KILN_REV=e1d9320918b6014d67ed8f66fd730aeb6a8ba215
