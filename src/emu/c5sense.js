@@ -10,7 +10,8 @@
 // The numbers are the tested printer's (Kiln OS docs/creator5: tool-
 // alignment.md, stepglue.md section 12, creator5.cfg), where a line doesn't
 // say otherwise. Faults to test with (C5World's `faults`): dirty: [mm, ...]
-// (filament on a nozzle's tip), carriage: [x, y] (put back that far off),
+// (filament on a nozzle's tip), side: [[mm, degrees], ...] (on its side,
+// toward that direction from +X), carriage: [x, y] (put back that far off),
 // belts: 0.7 (looser: the resonance at that share), plus the plate left on.
 //
 // Copyright (C) 2026  Hunter Laux
@@ -70,7 +71,7 @@ export class C5Sense {
   }
 
   /** How far something at (x, y) (the carriage) reaching `drop` below the pin is pressed into the bowl */
-  _press(x, y, z, [cx, cy], drop) {
+  _press(x, y, z, [cx, cy], drop, lumpy = null) {
     const dx = x - cx, dy = y - cy, r = Math.hypot(dx, dy);
     const tip = z - drop; // over the plate's top
     const floor = -(BOWL.floor + PLATE_MM);
@@ -78,7 +79,9 @@ export class C5Sense {
     const down = Math.max(0, floor + 0.0008 * r * r - tip);
     // the rim isn't quite a circle (+-0.04 mm), the same way every time
     const rim = BOWL.rim + 0.04 * Math.cos(4 * Math.atan2(dy, dx));
-    const side = tip < floor + BOWL.wall ? Math.max(0, r - rim) : 0;
+    // plastic on the nozzle's side meets the rim that much earlier there
+    const lump = lumpy ? lumpy[0] * Math.max(0, Math.cos(Math.atan2(dy, dx) - lumpy[1] * Math.PI / 180)) ** 2 : 0;
+    const side = tip < floor + BOWL.wall ? Math.max(0, r + lump - rim) : 0;
     // a push toward +X lowers the frequency
     return side > 0 && dx > Math.abs(dy) ? -(side * 0.5) - down : down + side;
   }
@@ -107,7 +110,7 @@ export class C5Sense {
         if (held >= 0) {
           const [ox, oy] = TOOL_XY[held];
           const q = this._press(x, y, z, [BOWL.nozzle[0] + ox, BOWL.nozzle[1] + oy],
-            TOOL_DROP[held] + (this.faults.dirty?.[held] ?? 0));
+            TOOL_DROP[held] + (this.faults.dirty?.[held] ?? 0), this.faults.side?.[held]);
           if (Math.abs(q) > Math.abs(p)) p = q;
         }
       }

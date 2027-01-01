@@ -74,6 +74,7 @@ export function bedSurface(x, y) {
 // filament went through (mm) and the tool is back in its dock
 const WIPE_C = 150;
 const DIRT_MM = 0.15;
+const SMEAR = [0.35, 180]; // on the nozzle's side: mm, toward which side (c5sense.js)
 const DIRT_AFTER_MM = 20;
 
 export class C5World {
@@ -87,9 +88,9 @@ export class C5World {
    *   without it, no tool changer
    * @param {number[][]} [o.docks]  the carriage's X, Y at each tool's dock
    * @param {import('./wasmboard.js').WasmBoard} [o.level]  the level board: the alignment bowl's sensor (c5sense.js)
-   * @param {{noGrip?: boolean, missing?: number[], dirty?: number[], carriage?: number[], belts?: number, nozzleOut?: number[], stuck?: number[], runout?: number[], heaterDead?: (number|string)[], heaterStuck?: (number|string)[], sensorOpen?: (number|string)[], sensorLoose?: (number|string)[]}} [o.faults]  faults to test with, also changed later in `faults`
+   * @param {{noGrip?: boolean, missing?: number[], dirty?: number[], side?: (number[]|null)[], carriage?: number[], belts?: number, nozzleOut?: number[], stuck?: number[], runout?: number[], heaterDead?: (number|string)[], heaterStuck?: (number|string)[], sensorOpen?: (number|string)[], sensorLoose?: (number|string)[]}} [o.faults]  faults to test with, also changed later in `faults`
    *   (docs/failure-modes.md; heaters and sensors: thermal.js; nozzleOut: the nozzle unit pulled out, its heater and thermistor with it; stuck, runout: those tools' filament)
-   *   (dirty, belts: c5sense.js; carriage: put back [x, y] mm off, so X and Y home that far from before)
+   *   (dirty, side, belts: c5sense.js; carriage: put back [x, y] mm off, so X and Y home that far from before)
    * @param {boolean} [o.forward]  keep the toolhead board's events for takeEboardEvents()
    * @param {{ update(): void }} [o.thermal]  the heaters, for boards that don't model them (thermal.js)
    * @param {boolean} [o.wear]  printing leaves plastic on a nozzle's tip, until it is wiped by hand
@@ -266,7 +267,7 @@ export class C5World {
    * Somebody's hands on tool i: 'take' it off its dock, put it 'back';
    * in the hand: 'wipe' its nozzle, pull the nozzle 'out', push it 'in';
    * anywhere, with the lever on its side: 'cut' the filament, 'pull' it out,
-   * 'feed' it spool's (c5filament.js)
+   * 'feed' it spool's (c5filament.js); 'smear' plastic on its nozzle, wherever it is
    * @param {string} what
    * @param {number} i
    * @param {{color: number, type: string} | null} [spool]
@@ -287,6 +288,13 @@ export class C5World {
       if (done && what === 'feed') f.runout = f.runout?.filter((n) => n !== i);
       return no(this.filaments[i].note) || done;
     }
+    if (what === 'smear') {
+      if (out) return no('Its nozzle is out.');
+      this._dirt()[i] = DIRT_MM;
+      (f.side ??= this.tools.map(() => null))[i] = [...SMEAR];
+      this.handNote = '';
+      return true;
+    }
     if (what === 'take') {
       if (inHand) return no('You have it already.');
       if (t.held || t.released) return no('The carriage holds it.');
@@ -300,6 +308,7 @@ export class C5World {
       const c = this.thermal?.temps().hotends[i] ?? 0;
       if (c < WIPE_C) return no(`At ${Math.round(c)} °C the plastic is hard: it comes off only while the nozzle is hot.`);
       this._dirt()[i] = 0;
+      if (f.side) f.side[i] = null;
     } else if (what === 'out' && !out) {
       if (!this.filaments[i].pullNozzle()) return no(this.filaments[i].note);
       f.nozzleOut = [...(f.nozzleOut ?? []), i];
@@ -312,11 +321,11 @@ export class C5World {
     return true;
   }
 
-  /** For the page: the tools in somebody's hand, nozzles out, plastic on the tips (mm), temperatures (C) */
+  /** For the page: the tools in somebody's hand, nozzles out, plastic on the nozzles (mm), temperatures (C) */
   hands() {
     const f = this.faults;
     return {
-      inHand: [...f.missing], nozzleOut: [...(f.nozzleOut ?? [])], dirty: this.tools.map((_, i) => f.dirty?.[i] ?? 0),
+      inHand: [...f.missing], nozzleOut: [...(f.nozzleOut ?? [])], dirty: this.tools.map((_, i) => f.dirty?.[i] || f.side?.[i]?.[0] || 0),
       temps: this.thermal ? this.thermal.temps().hotends.slice() : [], note: this.handNote,
       filaments: this.filaments.map((x) => x.state()),
     };
